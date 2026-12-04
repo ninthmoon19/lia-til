@@ -8,31 +8,30 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type FormEvent, type InputHTMLAttributes } from "react";
 import Link from "next/link";
 import { CalendarClock, CircleCheckBig, Clock3, Lightbulb, Map as MapIcon, Orbit, Pencil, RotateCcw, Sparkles, Sun, Wrench, type LucideIcon } from "lucide-react";
-import { bumpLog, cleanLog, isIsoDate, type DayLog, type LaunchSettings, type PlanPhase, type Tap } from "@/lib/launchPath";
+import { bumpLog, cleanLog, isIsoDate, nextStep, progress, type CheckResult, type DayLog, type LaunchSettings, type PlanItem, type PlanPhase, type Tap } from "@/lib/launchPath";
 import { saveDayLog, savePlan, saveSettings, setTick } from "./actions";
-import { CumChart, DayBar, Gantt, Heatmap, Roadmap, Spark, SprintRing, Tracks } from "./charts";
+import { CumChart, Gantt, Heatmap, Roadmap, SprintRing, Tracks } from "./charts";
 import { DEFAULT_PLAN, KCOL } from "./data";
 import {
   addDays,
   allItems,
-  buildSchedule,
+  buildBudget,
   computePhases,
   daysBetween,
   dur,
   fitPhases,
-  hm,
   iso,
   pD,
   phaseFor,
-  planEnd,
+  sprintEnd,
+  startedPhases,
   stats,
   type Phase,
-  type SchedBlock,
 } from "./plan";
 import { LangProvider, setStoredLang, useStoredLang, useT, type I18n, type Vars } from "./i18n";
 import { SKINS, skinPref, type Skin } from "./prefs";
 import { PlanEditor } from "./plan-editor";
-import { ChartReading, TimelineList, Toolkit, WeekRotation } from "./static-views";
+import { ChartReading, StudyRules, TimelineList, Toolkit } from "./static-views";
 
 const VIEWS = [
   ["today", "Today", Sun],
@@ -61,6 +60,8 @@ export type LaunchPathProps = {
   initialPlan: PlanPhase[];
   initialSettings: LaunchSettings;
   initialDone: string[];
+  /** Latest check result per goal. Read-only here: results are recorded when a check is taken. */
+  initialChecks: Record<string, CheckResult>;
   initialLogs: Record<string, DayLog>;
 };
 
@@ -85,7 +86,7 @@ export default function LaunchPath(props: LaunchPathProps) {
   );
 }
 
-function LaunchPathClient({ initialPlan, initialSettings, initialDone, initialLogs }: LaunchPathProps) {
+function LaunchPathClient({ initialPlan, initialSettings, initialDone, initialChecks: checks, initialLogs }: LaunchPathProps) {
   const [plan, setPlan] = useState(initialPlan);
   const [settings, setSettings] = useState(initialSettings);
   const [done, setDone] = useState(() => new Set(initialDone));
@@ -107,7 +108,7 @@ function LaunchPathClient({ initialPlan, initialSettings, initialDone, initialLo
   const hash = useHash();
   const view: View = VIEWS.some(([v]) => v === hash) ? (hash as View) : "today";
 
-  // Re-render each minute so "today" and the current schedule block stay right.
+  // Re-render each minute so "today" stays right past midnight.
   useEffect(() => {
     const id = setInterval(() => {
       if (!document.hidden) setNow(Date.now());
@@ -123,13 +124,12 @@ function LaunchPathClient({ initialPlan, initialSettings, initialDone, initialLo
 
   const nowDate = new Date(now);
   const today = iso(nowDate);
-  const minuteOfDay = nowDate.getHours() * 60 + nowDate.getMinutes();
   const phases = computePhases(settings, plan);
-  const end = planEnd(phases);
+  const end = sprintEnd(settings, phases);
   const cur = phaseFor(phases, today);
   const totalDays = daysBetween(settings.start, end) + 1;
-  const items = allItems(phases);
-  const nDone = items.filter((i) => done.has(i.id)).length;
+  // The header bar counts only phases that have started, in steps, so each tick moves it.
+  const overall = progress(allItems(startedPhases(phases, today)), done);
 
   // ---- writes ---------------------------------------------------------------
   const toggle = async (id: string, on: boolean) => {
@@ -251,9 +251,9 @@ function LaunchPathClient({ initialPlan, initialSettings, initialDone, initialLo
         </p>
         <div className="overall">
           <div className="bar" aria-hidden="true">
-            <i style={{ width: `${items.length ? (100 * nDone) / items.length : 0}%` }} />
+            <i style={{ width: `${overall.total ? (100 * overall.n) / overall.total : 0}%` }} />
           </div>
-          <span className="mono">{t("{n} / {total} items", { n: nDone, total: items.length })}</span>
+          <span className="mono">{t("{n} / {total} steps so far", { n: overall.n, total: overall.total })}</span>
           <StatusText s={sync} />
         </div>
       </header>
@@ -268,32 +268,30 @@ function LaunchPathClient({ initialPlan, initialSettings, initialDone, initialLo
       </nav>
 
       {view === "today" && (
-        <TodayView settings={settings} phases={phases} cur={cur} done={done} logs={logs} today={today}
-          minuteOfDay={minuteOfDay} onSaveLog={saveLog} onTap={tap} sync={sync} />
+        <TodayView settings={settings} phases={phases} cur={cur} done={done} checks={checks} logs={logs} today={today}
+          onSaveLog={saveLog} onTap={tap} sync={sync} />
       )}
       {view === "path" && (
-        <PathView settings={settings} plan={plan} phases={phases} cur={cur} done={done} status={setStatus}
+        <PathView settings={settings} plan={plan} phases={phases} cur={cur} done={done} checks={checks} today={today} status={setStatus}
           onChange={changeSettings} onToggle={toggle} onStatus={setSetStatus} onSavePlan={changePlan} />
       )}
       {view === "day" && (
         <section className="view">
           <p className="lede">
-            {t("One template for every day. LeetCode takes the three morning-and-early-afternoon blocks while focus is freshest. The fourth block rotates by weekday so the novelty-hungry side stays engaged. Change your hours or start time on the Path tab and every block rescales.")}
+            {t("A time budget, not a timetable. It shows roughly where a full day's hours go. You choose the order and which steps to take each day, and a short day simply does less of each. Change your hours on the Path tab and every block rescales.")}
           </p>
           <div className="vizcard">
             <div className="ph-row">
-              <h3>{t("The day, block by block")}</h3>
+              <h3>{t("Where a full day goes")}</h3>
               <span className="legend">
                 <span><i className="sw" style={{ background: "var(--s1)" }} />{t("LeetCode")}</span>
-                <span><i className="sw" style={{ background: "var(--s2)" }} />{t("Rotating track")}</span>
-                <span><i className="sw" style={{ background: "var(--s3)" }} />{t("Output + applications")}</span>
-                <span><i className="sw" style={{ background: "var(--neutral-soft)" }} />{t("Break")}</span>
+                <span><i className="sw" style={{ background: "var(--s2)" }} />{t("Basics and research")}</span>
+                <span><i className="sw" style={{ background: "var(--s3)" }} />{t("Speaking and logging")}</span>
               </span>
             </div>
-            <div className="vizbox"><DayBar schedule={buildSchedule(settings, phases, today)} /></div>
-            <Schedule settings={settings} phases={phases} date={today} today={today} minuteOfDay={minuteOfDay} />
+            <Budget settings={settings} />
           </div>
-          <WeekRotation />
+          <StudyRules />
         </section>
       )}
       {view === "timing" && (
@@ -338,25 +336,18 @@ function sprintEyebrow({ t, fmt }: I18n, start: string, end: string, today: stri
 }
 
 function TodayView({
-  settings, phases, cur, done, logs, today, minuteOfDay, onSaveLog, onTap, sync,
+  settings, phases, cur, done, checks, logs, today, onSaveLog, onTap, sync,
 }: {
-  settings: LaunchSettings; phases: Phase[]; cur: Phase; done: Set<string>; logs: Record<string, DayLog>;
-  today: string; minuteOfDay: number; onSaveLog: (date: string, log: DayLog) => Promise<Status>;
+  settings: LaunchSettings; phases: Phase[]; cur: Phase; done: Set<string>; checks: Record<string, CheckResult>;
+  logs: Record<string, DayLog>; today: string; onSaveLog: (date: string, log: DayLog) => Promise<Status>;
   onTap: (kind: Tap, delta: 1 | -1) => void; sync: Status;
 }) {
-  const { t, fmt, fmtS } = useT();
-  const next = allItems(phases).filter((i) => !done.has(i.id))
-    .sort((a, b) => (a.phaseId === cur.id ? 0 : 1) - (b.phaseId === cur.id ? 0 : 1))
-    .slice(0, 3);
-  const sch = buildSchedule(settings, phases, today);
-  const lc = sch.filter((b) => b.k === "lc").reduce((a, b) => a + b.mins, 0);
-  const st = sch.filter((b) => b.k !== "brk").reduce((a, b) => a + b.mins, 0);
+  const { t, fmtS } = useT();
   const s = stats(settings, phases, logs, today);
-  const diff = s.nw - s.expected;
-  const end = planEnd(phases);
+  const met = cur.items.filter((i) => done.has(i.id)).length;
+  const end = sprintEnd(settings, phases);
   const totalDays = daysBetween(settings.start, end) + 1;
   const dayN = Math.min(totalDays, Math.max(0, daysBetween(settings.start, today) + 1));
-  const last14 = Array.from({ length: 14 }, (_, i) => logs[addDays(today, i - 13)]?.newCount ?? 0);
 
   // This week (Mon-Sun) for the heatmap's side panel.
   const mon = addDays(today, -((pD(today).getDay() + 6) % 7));
@@ -367,20 +358,19 @@ function TodayView({
   return (
     <section className="view">
       <div className="row2">
-        <NowCard sch={sch} minuteOfDay={minuteOfDay} log={logs[today]} target={settings.dailyNew} onTap={onTap} sync={sync} />
+        <NowCard today={today} log={logs[today]} target={settings.dailyNew} onTap={onTap} sync={sync} />
         <div className="vizcard glance">
           <span className="label">{t("Sprint at a glance")}</span>
           <div className="ringwrap">
             <SprintRing solved={s.nw} goal={settings.goal} dayN={dayN} totalDays={totalDays} />
             <dl className="klist">
-              <div className={s.need <= settings.dailyNew ? "ok" : "warn"}>
+              <div className={s.need <= settings.dailyNew ? "ok" : ""}>
                 <dt>{t("{n} / day", { n: s.need })}</dt>
                 <dd>{s.left ? t("pace needed for {goal} by {d}", { goal: settings.goal, d: fmtS(end) }) : t("sprint window is over")}</dd>
               </div>
-              <div className={s.nw ? (diff >= 0 ? "ok" : "warn") : ""}>
-                <dt>{s.nw ? (diff >= 0 ? `+${diff}` : String(diff)) : "—"}</dt>
-                <dd>{s.nw ? (diff >= 0 ? t("ahead of plan") : t("behind plan")) : t("vs plan, after your first log")}</dd>
-                {s.nw > 0 && <Spark values={last14} color={diff >= 0 ? "var(--accent)" : "var(--warm)"} />}
+              <div className={cur.items.length > 0 && met === cur.items.length ? "ok" : ""}>
+                <dt>{`${met} / ${cur.items.length}`}</dt>
+                <dd>{t("goals met in this phase")}</dd>
               </div>
               <div>
                 <dt>{s.nw ? `${Math.round((100 * s.nh) / s.nw)}%` : "—"}</dt>
@@ -395,6 +385,8 @@ function TodayView({
           <p className="note">{t("{rd} redo · {mk} timed mocks · {hr} h logged", { rd: s.rd, mk: s.mk, hr: s.hr })}</p>
         </div>
       </div>
+
+      <WeekCard cur={cur} done={done} checks={checks} />
 
       <div className="vizcard">
         <div className="ph-row">
@@ -419,41 +411,17 @@ function TodayView({
 
       <div className="vizcard">
         <div className="ph-row">
-          <h3>{t("Total vs plan")}</h3>
+          <h3>{t("Problems solved so far")}</h3>
           <span className="legend">
             <span><i className="sw" style={{ background: "var(--s1)" }} />{t("You")}</span>
-            <span>{t("– – Plan")}</span>
+            <span>{t("– – Goal line")}</span>
             <span>{t("··· Your pace")}</span>
-            <span><i className="sw" style={{ background: "var(--accent-soft)", outline: "1px solid var(--accent)" }} />{t("Ahead")}</span>
-            <span><i className="sw" style={{ background: "var(--warm-soft)", outline: "1px solid var(--warm)" }} />{t("Behind")}</span>
           </span>
         </div>
         <div className="vizbox"><CumChart settings={settings} phases={phases} logs={logs} today={today} /></div>
         <p className="cap">
           {t("A problem counts as solved only if you could write it again tomorrow without looking. Anything you finished with the solution open goes in \"Redo\" instead.")}
         </p>
-      </div>
-
-      <div className="split">
-        <div className="today">
-          <span className="label">{t("Current phase · {a} – {b}", { a: fmt(cur.start), b: fmt(cur.end) })}</span>
-          <h2>{t(cur.name)}</h2>
-          <p className="ph-why">{t(cur.why)}</p>
-          <h3 style={{ marginTop: 6 }}>{t("Next three unchecked")}</h3>
-          <ol>
-            {next.length === 0 && <li>{t("Everything is checked. Go take the offer.")}</li>}
-            {next.map((i) => (
-              <li key={i.id}><b>{t(i.title)}</b>{" — " + t(i.detail)}</li>
-            ))}
-          </ol>
-        </div>
-        <div className="vizcard">
-          <div className="ph-row">
-            <h3>{t("Today's schedule")}</h3>
-            <span className="mono">{t("{st} study · LeetCode {lc} ({pct}%)", { st: dur(st), lc: dur(lc), pct: Math.round((100 * lc) / st) })}</span>
-          </div>
-          <Schedule settings={settings} phases={phases} date={today} today={today} minuteOfDay={minuteOfDay} />
-        </div>
       </div>
 
       <details className="vizcard more">
@@ -471,7 +439,7 @@ function TodayView({
           </span>
         </div>
         <div className="vizbox"><Roadmap settings={settings} phases={phases} done={done} today={today} /></div>
-        <p className="cap">{t("Each bar fills as you tick items in that phase. Change phase lengths on the Path tab and this redraws.")}</p>
+        <p className="cap">{t("Each bar fills as you tick steps and pass checks. Only phases that have started are drawn.")}</p>
       </div>
       <div className="vizcard">
         <h3>{t("Progress by track")}</h3>
@@ -488,43 +456,22 @@ const TAPS: { kind: Tap; label: string; add: string; Icon: LucideIcon; count: (l
 ];
 const ZERO: DayLog = { newCount: 0, noHint: 0, redo: 0, mocks: 0, hours: 0, note: "" };
 
-/** What to do right now, from today's schedule and the clock, plus one-tap
- * counters so logging happens as you go instead of in a form at night. */
-function NowCard({ sch, minuteOfDay, log = ZERO, target, onTap, sync }: {
-  sch: SchedBlock[]; minuteOfDay: number; log?: DayLog; target: number;
-  onTap: (kind: Tap, delta: 1 | -1) => void; sync: Status;
+/** Today's card: no timetable, just the one-tap counters, so logging happens as
+ * you go instead of in a form at night. What to work on is the week card's job. */
+function NowCard({ today, log = ZERO, target, onTap, sync }: {
+  today: string; log?: DayLog; target: number; onTap: (kind: Tap, delta: 1 | -1) => void; sync: Status;
 }) {
-  const { t } = useT();
-  const i = sch.findIndex((b) => minuteOfDay >= b.start && minuteOfDay < b.start + b.mins);
-  const curB = i >= 0 ? sch[i] : null;
-  const before = minuteOfDay < sch[0].start;
-  const dayEnd = sch[sch.length - 1].start + sch[sch.length - 1].mins;
-  const upNext = sch.slice(i >= 0 ? i + 1 : 0).find((b) => b.k !== "brk");
-  const pct = curB ? (100 * (minuteOfDay - curB.start)) / curB.mins : before ? 0 : 100;
+  const { t, fmt } = useT();
   return (
     <div className="nowcard">
       <div className="ph-row">
-        <span className="label">
-          {curB ? t("Now · block {n} of {total}", { n: i + 1, total: sch.length }) : before ? t("Before the day starts") : t("Today's blocks are done")}
-        </span>
+        <span className="label">{t("Today · {d}", { d: fmt(today) })}</span>
         <StatusText s={sync} />
       </div>
-      <div className="now-title">
-        {curB && <i className="dot" style={{ "--c": KCOL[curB.k] } as CSSProperties} />}
-        {curB ? t(curB.title) : before ? t("First block at {tm}: {title}", { tm: hm(sch[0].start), title: t(sch[0].title) }) : t("Log what you did, then stop.")}
-      </div>
+      <div className="now-title">{t("Pick a step and start")}</div>
       <p className="ph-why">
-        {curB
-          ? curB.desc ? t(curB.desc) : t("Step away from the screen. Water, a short walk.")
-          : before
-            ? t("Warm up with one easy redo if you want a head start.")
-            : t("Target was {n} new problems. A bad-energy day still counts with 2 new and 1 redo.", { n: target })}
+        {t("You plan the day. Any step from this week's goals is a good one, in any order. Tap a counter each time you finish a problem.")}
       </p>
-      <div className="tbar" aria-hidden="true"><i style={{ width: `${pct.toFixed(1)}%` }} /></div>
-      <div className="now-meta mono">
-        <span>{curB ? `${hm(curB.start)}–${hm(curB.start + curB.mins)}` : `${hm(sch[0].start)}–${hm(dayEnd)}`}</span>
-        <span>{curB ? t("{n} min left", { n: curB.start + curB.mins - minuteOfDay }) : before ? t("{n} min to start", { n: sch[0].start - minuteOfDay }) : ""}</span>
-      </div>
       <div className="taps">
         {TAPS.map((tp) => {
           const n = tp.count(log);
@@ -545,13 +492,6 @@ function NowCard({ sch, minuteOfDay, log = ZERO, target, onTap, sync }: {
         <div className="tbar thin" aria-hidden="true"><i style={{ width: `${Math.min(100, (100 * log.newCount) / target)}%` }} /></div>
         <span className="mono">{t("{n} of {target} new today", { n: log.newCount, target })}</span>
       </div>
-      {upNext && curB && (
-        <p className="now-next">
-          <span className="label">{t("Next")}</span>
-          <i className="dot" style={{ "--c": KCOL[upNext.k] } as CSSProperties} />
-          {`${hm(upNext.start)} · ${t(upNext.title)}`}
-        </p>
-      )}
     </div>
   );
 }
@@ -591,31 +531,6 @@ function LangSwitch() {
       <button type="button" aria-pressed={lang === "en"} onClick={() => setStoredLang("en")} lang="en">EN</button>
       <button type="button" aria-pressed={lang === "zh"} onClick={() => setStoredLang("zh")} lang="zh-Hans">中文</button>
     </div>
-  );
-}
-
-function Schedule({ settings, phases, date, today, minuteOfDay }: {
-  settings: LaunchSettings; phases: Phase[]; date: string; today: string; minuteOfDay: number;
-}) {
-  const { t } = useT();
-  const isToday = date === today;
-  return (
-    <ol className="sched">
-      {buildSchedule(settings, phases, date).map((b) => {
-        const nowBlock = isToday && minuteOfDay >= b.start && minuteOfDay < b.start + b.mins;
-        return (
-          <li key={b.start} className={(b.k === "brk" ? "brk" : "") + (nowBlock ? " now" : "")}>
-            <span className="tm">{`${hm(b.start)}–${hm(b.start + b.mins)}`}</span>
-            <div className="bl">
-              <i className="dot" style={{ "--c": KCOL[b.k] } as CSSProperties} />
-              <b>{t(b.title)}</b>
-              {b.desc && <div className="d">{t(b.desc)}</div>}
-            </div>
-            <span className="du">{dur(b.mins)}</span>
-          </li>
-        );
-      })}
-    </ol>
   );
 }
 
@@ -732,26 +647,114 @@ const intParse = (lo: number, hi: number) => (raw: string) => {
   return raw.trim() !== "" && Number.isInteger(n) && n >= lo && n <= hi ? String(n) : null;
 };
 
-function PathView({ settings, plan, phases, cur, done, status, onChange, onToggle, onStatus, onSavePlan }: {
-  settings: LaunchSettings; plan: PlanPhase[]; phases: Phase[]; cur: Phase; done: Set<string>; status: Status;
+/** Where a goal stands, in one short line: its check result if it has one,
+ * otherwise how many steps are ticked. */
+function GoalStatus({ it, done, check }: { it: PlanItem; done: Set<string>; check?: CheckResult }) {
+  const { t, fmtS } = useT();
+  const steps = it.steps ?? [];
+  if (done.has(it.id))
+    return <span className="pill">{check?.score ? t("Check passed · {score}", { score: check.score }) : t("Check passed")}</span>;
+  if (check && !check.passed)
+    return <span className="pill ink">{t("Last check {d}: {score}. Try again when ready.", { d: fmtS(check.date), score: check.score || "—" })}</span>;
+  return <span className="pill ink">{t("{n} of {total} steps", { n: steps.filter((s) => done.has(s.id)).length, total: steps.length })}</span>;
+}
+
+/** The current phase on the Today tab: every goal with its next small step.
+ * The full ladders live on the Path tab; this card only says where to step next. */
+function WeekCard({ cur, done, checks }: { cur: Phase; done: Set<string>; checks: Record<string, CheckResult> }) {
+  const { t, fmt } = useT();
+  const met = cur.items.filter((i) => done.has(i.id)).length;
+  const { n, total } = progress(cur.items, done);
+  return (
+    <div className="today week">
+      <div className="ph-row">
+        <span className="label">{t("Current phase · {a} – {b}", { a: fmt(cur.start), b: fmt(cur.end) })}</span>
+        <span className="mono">{t("{n} of {total} goals met", { n: met, total: cur.items.length })}</span>
+      </div>
+      <h2>{t(cur.name)}</h2>
+      <p className="ph-why">{t(cur.why)}</p>
+      <div className="tbar thin" aria-hidden="true"><i style={{ width: `${total ? (100 * n) / total : 0}%` }} /></div>
+      <ul className="goals">
+        {cur.items.length === 0 && <li>{t("No goals in this phase yet.")}</li>}
+        {cur.items.map((it) => {
+          const on = done.has(it.id);
+          const step = nextStep(it, done);
+          const hasSteps = (it.steps ?? []).length > 0;
+          return (
+            <li key={it.id} className={on ? "done" : ""}>
+              <div className="t">
+                <span className={"tk " + it.track}>{it.track}</span>
+                <span className="tx">{t(it.title)}</span>
+                {hasSteps ? <GoalStatus it={it} done={done} check={checks[it.id]} /> : on && <span className="pill">{t("Done")}</span>}
+              </div>
+              {!on && (
+                <div className="d">
+                  {step
+                    ? <><b>{t("Next step")}</b>{" · " + t(step.title) + (step.mins ? ` (${dur(step.mins)})` : "")}</>
+                    : hasSteps
+                      ? t("Every step is ticked. Ask Claude to test this goal.")
+                      : t(it.detail)}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      <a className="more-link" href="#path">{t("All steps are on the Path tab")} &rarr;</a>
+    </div>
+  );
+}
+
+/** The day's time budget: a proportional bar, then each block with its share. */
+function Budget({ settings }: { settings: LaunchSettings }) {
+  const { t } = useT();
+  const rows = buildBudget(settings);
+  const total = rows.reduce((a, b) => a + b.mins, 0);
+  return (
+    <>
+      <div className="budgetbar" role="img" aria-label={t("How a full study day splits across the blocks")}>
+        {rows.map((b) => (
+          <i key={b.title} style={{ flexGrow: b.mins, background: KCOL[b.k] }} data-tip={`${t(b.title)} · ${dur(b.mins)}`} />
+        ))}
+      </div>
+      <ol className="sched">
+        {rows.map((b) => (
+          <li key={b.title}>
+            <span className="tm">{`${Math.round((100 * b.mins) / total)}%`}</span>
+            <div className="bl">
+              <i className="dot" style={{ "--c": KCOL[b.k] } as CSSProperties} />
+              <b>{t(b.title)}</b>
+              <div className="d">{t(b.desc)}</div>
+            </div>
+            <span className="du">{t("about {d}", { d: dur(b.mins) })}</span>
+          </li>
+        ))}
+      </ol>
+    </>
+  );
+}
+
+function PathView({ settings, plan, phases, cur, done, checks, today, status, onChange, onToggle, onStatus, onSavePlan }: {
+  settings: LaunchSettings; plan: PlanPhase[]; phases: Phase[]; cur: Phase; done: Set<string>;
+  checks: Record<string, CheckResult>; today: string; status: Status;
   onChange: (patch: Partial<LaunchSettings>) => void; onToggle: (id: string, on: boolean) => void;
   onStatus: (s: Status) => void; onSavePlan: (plan: PlanPhase[] | null, days: number[]) => Promise<Status>;
 }) {
   const { t, fmt } = useT();
   const [editing, setEditing] = useState(false);
-  const end = planEnd(phases);
+  const end = sprintEnd(settings, phases);
   const total = daysBetween(settings.start, end) + 1;
-  const [finish, setFinish] = useState<string | null>(null);
+  const shown = startedPhases(phases, today);
+  const hidden = phases.length - shown.length;
 
-  const fit = () => {
-    const f = finish ?? end;
-    if (!isIsoDate(f) || f <= settings.start) {
+  const setFinish = (f: string) => {
+    if (f <= settings.start) {
       onStatus({ text: "Finish date must be after the start date.", err: true });
       return;
     }
-    onChange({ days: fitPhases(settings, f) });
-    setFinish(null);
+    onChange({ end: f });
   };
+  const fit = () => onChange({ days: fitPhases(settings, end) });
 
   return (
     <section className="view">
@@ -761,7 +764,7 @@ function PathView({ settings, plan, phases, cur, done, status, onChange, onToggl
           <StatusText s={status} />
         </div>
         <p className="cap">
-          {t("Change anything here and every date, schedule and chart on the page follows. To shorten or stretch one phase, edit its day count below. To move the whole finish line, set \"Finish by\" and press Fit.")}
+          {t("Change anything here and every date and chart on the page follows. To shorten or stretch one phase, edit its day count below. \"Finish by\" is the sprint's last day: the pace numbers run to it. Fit stretches the phases you have to fill the time up to that day.")}
         </p>
         <div className="fields">
           <label className="fld">
@@ -777,11 +780,6 @@ function PathView({ settings, plan, phases, cur, done, status, onChange, onToggl
             <DraftInput type="number" min={1} max={12} step={0.5} value={String(settings.hours)}
               parse={(v) => { const n = parseFloat(v); return n >= 1 && n <= 12 ? String(n) : null; }}
               onCommit={(v) => onChange({ hours: Number(v) })} />
-          </label>
-          <label className="fld">
-            <span>{t("Day starts at")}</span>
-            <DraftInput type="time" value={settings.dayStart} parse={(v) => (/^\d{2}:\d{2}$/.test(v) ? v : null)}
-              onCommit={(v) => onChange({ dayStart: v })} />
           </label>
           <label className="fld">
             <span>{t("New problems per day")}</span>
@@ -815,7 +813,8 @@ function PathView({ settings, plan, phases, cur, done, status, onChange, onToggl
           onSave={onSavePlan} onClose={() => setEditing(false)} />
       ) : (
       <div style={{ display: "grid", gap: 18 }}>
-        {phases.map((p, idx) => {
+        {shown.map((p) => {
+          const idx = phases.indexOf(p);
           const n = p.items.filter((i) => done.has(i.id)).length;
           const isCur = cur.id === p.id;
           return (
@@ -839,6 +838,32 @@ function PathView({ settings, plan, phases, cur, done, status, onChange, onToggl
               <ul className="items">
                 {p.items.map((it) => {
                   const on = done.has(it.id);
+                  const steps = it.steps ?? [];
+                  // A goal with steps: tick the steps; the goal itself closes when its check is passed.
+                  if (steps.length > 0) return (
+                    <li key={it.id} className={"goal" + (on ? " done" : "")}>
+                      <div className="t">
+                        <span className={"tk " + it.track}>{it.track}</span>
+                        <span className="tx">{t(it.title)}</span>
+                        <GoalStatus it={it} done={done} check={checks[it.id]} />
+                      </div>
+                      <ul className="steps">
+                        {steps.map((st) => {
+                          const sOn = done.has(st.id);
+                          return (
+                            <li key={st.id} className={sOn ? "done" : ""}>
+                              <input type="checkbox" id={"cb-" + st.id} checked={sOn} onChange={(e) => onToggle(st.id, e.target.checked)} />
+                              <label htmlFor={"cb-" + st.id}>
+                                <span className="tx">{t(st.title)}</span>
+                                {st.mins > 0 && <span className="mono">{dur(st.mins)}</span>}
+                              </label>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                      {it.detail && <div className="d check"><b>{t("Check")}</b>{" · " + t(it.detail)}</div>}
+                    </li>
+                  );
                   return (
                     <li key={it.id} className={on ? "done" : ""}>
                       <input type="checkbox" id={"cb-" + it.id} checked={on} onChange={(e) => onToggle(it.id, e.target.checked)} />
@@ -856,6 +881,9 @@ function PathView({ settings, plan, phases, cur, done, status, onChange, onToggl
             </div>
           );
         })}
+        {hidden > 0 && (
+          <p className="cap">{t(hidden === 1 ? "{n} later phase stays out of view until it starts. Edit plan shows everything." : "{n} later phases stay out of view until they start. Edit plan shows everything.", { n: hidden })}</p>
+        )}
       </div>
       )}
     </section>

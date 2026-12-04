@@ -111,4 +111,7 @@ export const ZH_STATIC: Record<string, string> = {
   // Research (RA) track
   "writing sample first, then professor emails": "先写写作样本，再给教授发邮件",
   "paper reading or project work for the writing sample, the one allowed rabbit hole": "为写作样本读论文或做项目，每周唯一允许的深挖时间",
+
+  // ---- goals, steps, checks and the time budget ----
+  "Every new problem comes back three times. The redo time is only these redos. If you can't rewrite it cleanly on day 7, it goes back into the queue.": "每道新题都会回来三次。重做时间只做这些重做题。如果第 7 天还不能干净地重写，就放回队列。",
 };

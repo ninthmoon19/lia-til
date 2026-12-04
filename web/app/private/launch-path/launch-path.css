@@ -277,3 +277,29 @@
   .lp .pe-items li > input { grid-column: 1 / -1 }
   .lp .pe-items li > .pe-tools { grid-row: 1; grid-column: 2 }
 }
+
+/* ---- goals, steps and the time budget ---- */
+.lp .week { border-left-color: var(--accent) }
+.lp .goals { list-style: none; margin: 0; padding: 0; display: grid }
+.lp .goals li { padding: 9px 0; border-top: 1px solid var(--line); display: grid; gap: 3px }
+.lp .goals .t { display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline }
+.lp .goals .tx { font-weight: 600 }
+.lp .goals .d { color: var(--muted); font-size: 13.5px }
+.lp .goals .d b { color: var(--ink); font-weight: 600 }
+.lp .goals li.done .tx { color: var(--muted) }
+.lp .goals .pill, .lp .items .goal .pill { white-space: normal }
+.lp .more-link { font: 500 13px var(--f-body); color: var(--accent); text-decoration: none; justify-self: start }
+.lp .more-link:hover { text-decoration: underline }
+.lp .items li.goal { grid-template-columns: 1fr; gap: 6px; padding: 12px 18px; border-top: 1px solid var(--line) }
+.lp .items li.goal:first-child { border-top: 0 }
+.lp .items li.goal:hover { background: none }
+.lp .items li.goal > .t .tx { font-weight: 600 }
+.lp .items li.goal.done > .t .tx { text-decoration: none; color: var(--muted) }
+.lp .items .steps { list-style: none; margin: 0; padding: 0 }
+.lp .items .steps li { padding: 5px 0 5px 4px; grid-template-columns: auto 1fr; border-radius: 4px }
+.lp .items .steps label { display: flex; gap: 10px; justify-content: space-between; align-items: baseline }
+.lp .items .steps .mono { color: var(--muted); font-size: 12px; white-space: nowrap }
+.lp .items .d.check { padding: 6px 10px; border-radius: 6px; background: var(--bg) }
+.lp .items .d.check b { color: var(--ink) }
+.lp .budgetbar { display: flex; gap: 2px; height: 38px; border-radius: 6px; overflow: hidden; margin: 6px 0 12px }
+.lp .budgetbar i { display: block; min-width: 3px; flex-basis: 0 }
