@@ -61,7 +61,7 @@ def test_section_upsert_is_gated_and_validated():
 def test_launch_path_starts_empty():
     r = client.get("/api/launch-path", headers=ADMIN)
     assert r.status_code == 200
-    assert r.json() == {"done": [], "settings": None, "plan": None, "updatedAt": None}
+    assert r.json() == {"done": [], "settings": None, "plan": None, "checks": {}, "updatedAt": None}
 
 
 def test_settings_round_trip():
@@ -182,3 +182,60 @@ def test_set_launch_plan_is_shadow_backed_up():
     with main.SessionLocal() as s:
         n = s.execute(main.text("select count(*) from shadow_history where kind = 'launch_path'")).scalar()
     assert n >= 2
+
+
+# ---- steps, check results and the sprint end -----------------------------------
+
+GOAL = {"id": "bc-w01-g2", "track": "DSA", "title": "G2 · Big-O", "detail": "9/10 unseen",
+        "steps": [{"id": "bc-w01-g2-s1", "title": "Notation", "mins": 20}, {"id": "bc-w01-g2-s2", "title": "timeit"}]}
+WEEK_STEPS = {**WEEK, "items": [WEEK["items"][0], GOAL]}
+
+
+def test_steps_round_trip_and_tick_like_items():
+    assert "error" not in main._launch_plan_set([WEEK_STEPS], [7], "2026-12-04", "2027-01-28")
+    got = client.get("/api/launch-path", headers=ADMIN).json()
+    items = got["plan"]["phases"][0]["items"]
+    assert items[0]["steps"] == []  # default
+    assert items[1]["steps"] == [{"id": "bc-w01-g2-s1", "title": "Notation", "mins": 20}, {"id": "bc-w01-g2-s2", "title": "timeit", "mins": 0}]
+    assert got["settings"]["end"] == "2027-01-28"
+    client.patch("/api/launch-path", json={"tick": {"id": "bc-w01-g2-s1", "done": True}}, headers=ADMIN)
+    assert client.get("/api/launch-path", headers=ADMIN).json()["done"] == ["bc-w01-g2-s1"]
+    # A later plan write without `end` keeps the stored end.
+    main._launch_plan_set([WEEK_STEPS], [7])
+    assert client.get("/api/launch-path", headers=ADMIN).json()["settings"]["end"] == "2027-01-28"
+
+
+def test_step_ids_must_be_unique_across_the_plan():
+    clash = {**GOAL, "steps": [{"id": "bc-w01-g1", "title": "same id as an item"}]}
+    assert "error" in main._launch_plan_set([{**WEEK, "items": [WEEK["items"][0], clash]}], [7])
+    too_many = {**GOAL, "steps": [{"id": f"s-{i}", "title": "x"} for i in range(21)]}
+    assert "error" in main._launch_plan_set([{**WEEK, "items": [too_many]}], [7])
+
+
+def test_check_result_sets_the_tick_and_keeps_the_latest():
+    main._launch_plan_set([WEEK_STEPS], [7], "2026-12-04")
+    miss = main._launch_check_set("bc-w01-g2", False, "7/10")
+    assert miss["done"] == [] and miss["checks"]["bc-w01-g2"]["passed"] is False
+    hit = main._launch_check_set("bc-w01-g2", True, "9/10")
+    assert hit["done"] == ["bc-w01-g2"]
+    assert hit["checks"]["bc-w01-g2"] == {"passed": True, "score": "9/10", "date": hit["updatedAt"]}
+    # A failed retest opens the item again; a plan or settings write keeps the results.
+    assert main._launch_check_set("bc-w01-g2", False, "8/10")["done"] == []
+    main._launch_plan_set([WEEK_STEPS], [7])
+    assert client.get("/api/launch-path", headers=ADMIN).json()["checks"]["bc-w01-g2"]["score"] == "8/10"
+
+
+def test_check_result_is_refused_for_unknown_items_and_over_http_needs_master():
+    main._launch_plan_set([WEEK_STEPS], [7])
+    assert "error" in main._launch_check_set("nope", True)
+    assert "error" in main._launch_check_set("bc-w01-g2-s1", True)  # a step, not an item
+    assert "error" in main._launch_check_set("bc-w01-g2", True, "x" * 41)
+    body = {"check": {"id": "bc-w01-g2", "passed": True}}
+    assert client.patch("/api/launch-path", json=body, headers=SCOPED).status_code == 401
+    assert client.patch("/api/launch-path", json=body, headers=ADMIN).status_code == 200
+
+
+def test_settings_end_is_optional_and_validated():
+    client.patch("/api/launch-path", json={"settings": SETTINGS}, headers=ADMIN)
+    assert "end" not in client.get("/api/launch-path", headers=ADMIN).json()["settings"]
+    assert client.patch("/api/launch-path", json={"settings": {**SETTINGS, "end": "Jan 28"}}, headers=ADMIN).status_code == 422

@@ -1,6 +1,6 @@
 import { Archivo_Black, Bricolage_Grotesque, IBM_Plex_Mono, IBM_Plex_Sans, Noto_Serif_SC, Nunito, Press_Start_2P, VT323 } from "next/font/google";
 import { requireAdmin } from "@/lib/auth";
-import { DEFAULT_SETTINGS, fitDays, logsFromDailyLog, parsePlan, parseSettings } from "@/lib/launchPath";
+import { DEFAULT_SETTINGS, fitDays, logsFromDailyLog, parseChecks, parsePlan, parseSettings } from "@/lib/launchPath";
 import { getFullDailyLog, getLaunchPath } from "@/lib/private";
 import DataError from "@/app/components/DataError";
 import { DEFAULT_PLAN } from "./data";
@@ -56,6 +56,7 @@ export default async function LaunchPathPage() {
         initialPlan={phases}
         initialSettings={{ ...settings, days: fitDays(settings.days, phases.length) }}
         initialDone={plan.done}
+        initialChecks={parseChecks(plan.checks)}
         initialLogs={logsFromDailyLog(daily)}
       />
     </div>

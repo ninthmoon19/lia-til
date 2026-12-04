@@ -24,10 +24,6 @@ test("every t(\"…\") and row(\"…\") literal in the Launch Path views has a C
       const key = JSON.parse(`"${m[1]}"`);
       if (!(key in zh)) missing.push(`${f}: ${key}`);
     }
-    // WeekRotation's row("label", "text") helper translates both arguments.
-    for (const m of src.matchAll(/\brow\("([^"]+)", "([^"]+)"\)/g)) {
-      for (const key of [m[1], m[2]]) if (!(key in zh)) missing.push(`${f}: ${key}`);
-    }
   }
   assert.deepEqual(missing, []);
 });
@@ -38,9 +34,7 @@ test("every user-visible string in data.ts has a Chinese entry", () => {
     ...data.TRACKS.map((t) => t.name),
     ...data.TL.flatMap((r) => [r[1], r[2], r[3]]),
     ...data.RULES.flat(),
-    ...data.BLOCKS.flatMap((b) => [b.t, b.d, ...(b.p4 ?? [])]),
-    ...Object.values(data.TRACKDAY).flat(),
-    ...Object.values(data.P4TRACK).flat(),
+    ...data.BUDGET.flatMap((b) => [b.t, b.d]),
   ].filter((s) => s && !SAME.has(s));
   assert.deepEqual(strings.filter((s) => !(s in zh)), []);
 });

@@ -10,6 +10,9 @@ import {
   logsFromDailyLog,
   parseLogSection,
   parseSettings,
+  parseChecks,
+  progress,
+  nextStep,
 } from "./launchPath.ts";
 
 test("a day's results round-trip through the daily-log section", () => {
@@ -124,4 +127,46 @@ test("parsePlan rejects anything malformed", () => {
 test("fitDays keeps existing counts and fills new phases", () => {
   assert.deepEqual(fitDays([10, 20, 30, 40], 2), [10, 20]);
   assert.deepEqual(fitDays([10], 3), [10, 14, 14]);
+});
+
+test("settings carry an optional sprint end", () => {
+  assert.equal(parseSettings({ ...DEFAULT_SETTINGS, end: "2027-01-28" })?.end, "2027-01-28");
+  assert.equal("end" in parseSettings({ ...DEFAULT_SETTINGS, end: null }), false);
+  assert.equal(parseSettings({ ...DEFAULT_SETTINGS, end: "Jan 28" }), null);
+});
+
+test("parsePlan keeps a goal's steps and rejects malformed ones", () => {
+  const goal = { ...item("g1"), steps: [{ id: "g1-s1", title: " Notation ", mins: 20 }, { id: "g1-s2", title: "timeit" }] };
+  const got = parsePlan({ phases: [phase("p1", [goal, item("plain")])] });
+  assert.deepEqual(got[0].items[0].steps, [{ id: "g1-s1", title: "Notation", mins: 20 }, { id: "g1-s2", title: "timeit", mins: 0 }]);
+  assert.equal("steps" in got[0].items[1], false);
+  for (const steps of [
+    [{ id: "g1", title: "same id as its item" }],
+    [{ id: "s1", title: "" }],
+    [{ id: "s1", title: "x", mins: 601 }],
+    Array.from({ length: 21 }, (_, i) => ({ id: "s" + i, title: "x" })),
+    "nope",
+  ]) assert.equal(parsePlan({ phases: [phase("p1", [{ ...item("g1"), steps }])] }), null, JSON.stringify(steps).slice(0, 60));
+});
+
+test("progress counts every step plus one for the goal's check", () => {
+  const goal = { ...item("g1"), steps: [{ id: "s1", title: "a", mins: 0 }, { id: "s2", title: "b", mins: 0 }] };
+  const items = [goal, item("plain")];
+  assert.deepEqual(progress(items, new Set()), { n: 0, total: 4 });
+  assert.deepEqual(progress(items, new Set(["s1", "plain"])), { n: 2, total: 4 });
+  assert.deepEqual(progress(items, new Set(["s1", "s2", "g1", "plain"])), { n: 4, total: 4 });
+  assert.equal(nextStep(goal, new Set(["s1"])).id, "s2");
+  assert.equal(nextStep(goal, new Set(["s1", "s2"])), null);
+  assert.equal(nextStep(item("plain"), new Set()), null);
+});
+
+test("parseChecks keeps well-formed results only", () => {
+  const got = parseChecks({
+    g1: { passed: true, score: "3/3", date: "2026-12-08" },
+    g2: { passed: "yes", score: "", date: "2026-12-08" },
+    "Bad Id": { passed: true, score: "", date: "2026-12-08" },
+    g3: { passed: false, date: "2026-12-09" },
+  });
+  assert.deepEqual(got, { g1: { passed: true, score: "3/3", date: "2026-12-08" }, g3: { passed: false, score: "", date: "2026-12-09" } });
+  assert.deepEqual(parseChecks(null), {});
 });

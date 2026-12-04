@@ -717,7 +717,8 @@ def daily_log_section_put(date: str, body: SectionIn):
 # on the Path tab) the phases and their checklist items. The per-day
 # results live in daily_logs as a "Launch Path" section, not here. Over HTTP it is
 # MASTER-only: the scoped daily-log key has no business moving the plan around.
-# The MCP connector (MCP_TOKEN) can read it and replace the plan (set_launch_plan).
+# The MCP connector (MCP_TOKEN) can read it, replace the plan (set_launch_plan)
+# and record a check result (set_launch_check).
 # ===========================================================================
 LAUNCH_PATH_KEY = "launch_path"
 
@@ -729,6 +730,9 @@ class LaunchSettings(BaseModel):
     dayStart: str = Field(pattern=r"^\d{2}:\d{2}$")
     dailyNew: int = Field(ge=1, le=15)
     goal: int = Field(ge=10, le=1000)
+    # Optional sprint end. The pace numbers run to this date when it is later than
+    # the last phase's end, so a plan written one week at a time keeps its horizon.
+    end: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
 
 
 class LaunchTick(BaseModel):
@@ -739,11 +743,21 @@ class LaunchTick(BaseModel):
 _PLAN_ID = r"^[a-z0-9-]+$"
 
 
+class LaunchStep(BaseModel):
+    """One small step toward an item. Ticked like an item, by its id."""
+    id: str = Field(min_length=1, max_length=64, pattern=_PLAN_ID)
+    title: str = Field(min_length=1, max_length=200)
+    mins: int = Field(default=0, ge=0, le=600)  # rough size; 0 = not estimated
+
+
 class LaunchItem(BaseModel):
     id: str = Field(min_length=1, max_length=64, pattern=_PLAN_ID)
     track: Literal["DSA", "AI", "SWE", "STORY", "RA"]
     title: str = Field(min_length=1, max_length=120)
     detail: str = Field(default="", max_length=300)
+    # With steps, the item is a goal: the steps are ticked one by one and the item
+    # itself is marked done by a passed check (LaunchCheck), not by a tick.
+    steps: list[LaunchStep] = Field(default_factory=list, max_length=20)
 
 
 class LaunchPhase(BaseModel):
@@ -761,19 +775,30 @@ class LaunchPlan(BaseModel):
     @model_validator(mode="after")
     def _unique_ids(self):
         ids = [p.id for p in self.phases] + [i.id for p in self.phases for i in p.items]
+        ids += [s.id for p in self.phases for i in p.items for s in i.steps]
         if len(ids) != len(set(ids)):
-            raise ValueError("phase and item ids must be unique")
+            raise ValueError("phase, item and step ids must be unique")
         return self
+
+
+class LaunchCheck(BaseModel):
+    """The result of testing one item's done-check. A pass marks the item done; a
+    miss leaves it open. The latest result per item is kept."""
+    id: str = Field(min_length=1, max_length=64, pattern=_PLAN_ID)
+    passed: bool
+    score: str = Field(default="", max_length=40)
 
 
 class LaunchPathPatch(BaseModel):
     """Any of them. `settings` replaces the stored settings; `tick` sets one
-    checklist item on or off (idempotent), so two open tabs can't undo each
+    checklist item or step on or off (idempotent), so two open tabs can't undo each
     other's ticks the way a whole-list write would; `plan` replaces the phases
-    and checklist, and an explicit `"plan": null` drops it (back to the default)."""
+    and checklist, and an explicit `"plan": null` drops it (back to the default);
+    `check` records one item's check result and sets its tick to match."""
     settings: Optional[LaunchSettings] = None
     tick: Optional[LaunchTick] = None
     plan: Optional[LaunchPlan] = None
+    check: Optional[LaunchCheck] = None
 
 
 def _launch_doc(row: Optional[SiteMeta]) -> dict:
@@ -784,12 +809,14 @@ def _launch_doc(row: Optional[SiteMeta]) -> dict:
     done = doc.get("done") if isinstance(doc.get("done"), list) else []
     settings = doc.get("settings") if isinstance(doc.get("settings"), dict) else None
     plan = doc.get("plan") if isinstance(doc.get("plan"), dict) else None
-    return {"done": [d for d in done if isinstance(d, str)], "settings": settings, "plan": plan}
+    checks = doc.get("checks") if isinstance(doc.get("checks"), dict) else {}
+    return {"done": [d for d in done if isinstance(d, str)], "settings": settings, "plan": plan, "checks": checks}
 
 
 @app.get("/api/launch-path", dependencies=[Depends(require_admin)])
 def launch_path_get():
-    """PRIVATE — {done, settings, plan, updatedAt}; settings and plan are null until first saved."""
+    """PRIVATE — {done, settings, plan, checks, updatedAt}; settings and plan are null until
+    first saved. `checks` maps an item id to its latest check result {passed, score, date}."""
     if SessionLocal is None:
         raise HTTPException(status_code=503, detail="db unavailable")
     with SessionLocal() as session:
@@ -799,7 +826,8 @@ def launch_path_get():
 
 @app.patch("/api/launch-path", dependencies=[Depends(require_admin)])
 def launch_path_patch(body: LaunchPathPatch):
-    """PRIVATE — apply a settings change, one tick and/or a new plan; returns the new state."""
+    """PRIVATE — apply a settings change, one tick, one check result and/or a new plan;
+    returns the new state."""
     if SessionLocal is None:
         raise HTTPException(status_code=503, detail="db unavailable")
     with SessionLocal() as session:
@@ -809,7 +837,7 @@ def launch_path_patch(body: LaunchPathPatch):
             session.add(row)
         doc = _launch_doc(row)
         if body.settings is not None:
-            doc["settings"] = body.settings.model_dump()
+            doc["settings"] = body.settings.model_dump(exclude_none=True)
         if "plan" in body.model_fields_set:
             doc["plan"] = body.plan.model_dump() if body.plan is not None else None
         if body.tick is not None:
@@ -817,6 +845,13 @@ def launch_path_patch(body: LaunchPathPatch):
             if body.tick.done:
                 done.append(body.tick.id)
             doc["done"] = done
+        if body.check is not None:
+            c = body.check
+            done = [d for d in doc["done"] if d != c.id]
+            if c.passed:
+                done.append(c.id)
+            doc["done"] = done
+            doc["checks"] = {**doc["checks"], c.id: {"passed": c.passed, "score": c.score, "date": date_type.today().isoformat()}}
         row.value = json.dumps(doc, ensure_ascii=False)
         row.updated_at = date_type.today().isoformat()
         _shadow(session, "launch_path", LAUNCH_PATH_KEY, "patch", doc)
@@ -829,10 +864,11 @@ def launch_path_patch(body: LaunchPathPatch):
 _LAUNCH_DEFAULT_SETTINGS = {"start": "2026-11-18", "hours": 6, "dayStart": "09:00", "dailyNew": 4, "goal": 220}
 
 
-def _launch_plan_set(phases: list[dict], days: list[int], start: Optional[str] = None) -> dict:
+def _launch_plan_set(phases: list[dict], days: list[int], start: Optional[str] = None, end: Optional[str] = None) -> dict:
     """Replace the whole Launch Path plan in one write: the phases, one day count
-    per phase, and optionally the start date. The other settings (hours, dayStart,
-    dailyNew, goal) and every tick are kept. Validation is the HTTP API's own
+    per phase, and optionally the start date and the sprint end date. The other
+    settings (hours, dayStart, dailyNew, goal), every tick and every check result
+    are kept. Validation is the HTTP API's own
     models, so a bad plan is refused before anything is stored. The write goes
     through launch_path_patch, which snapshots every saved state in shadow_history
     (kind "launch_path"). /api/shadow/restore doesn't replay that kind, so an
@@ -843,12 +879,28 @@ def _launch_plan_set(phases: list[dict], days: list[int], start: Optional[str] =
             return {"error": "422: days needs exactly one entry per phase"}
         current = launch_path_get()
         base = current["settings"] or _LAUNCH_DEFAULT_SETTINGS
-        settings = LaunchSettings(**{**base, "days": days, "start": start or base["start"]})
+        settings = LaunchSettings(**{**base, "days": days, "start": start or base["start"], "end": end or base.get("end")})
     except ValidationError as e:
         return {"error": f"422: {e.errors(include_url=False)}"}
     except HTTPException as e:
         return {"error": f"{e.status_code}: {e.detail}"}
     return launch_path_patch(LaunchPathPatch(plan=plan, settings=settings))
+
+
+def _launch_check_set(item_id: str, passed: bool, score: str = "") -> dict:
+    """Record one item's check result (see LaunchCheck). The item must be in the
+    stored plan, so a typo can't leave a stray result behind."""
+    try:
+        check = LaunchCheck(id=item_id, passed=passed, score=score)
+        plan = launch_path_get()["plan"] or {}
+        ids = {i["id"] for p in plan.get("phases", []) for i in p.get("items", [])}
+        if check.id not in ids:
+            return {"error": f"404: no item '{item_id}' in the stored plan"}
+    except ValidationError as e:
+        return {"error": f"422: {e.errors(include_url=False)}"}
+    except HTTPException as e:
+        return {"error": f"{e.status_code}: {e.detail}"}
+    return launch_path_patch(LaunchPathPatch(check=check))
 
 
 # ===========================================================================
@@ -2190,7 +2242,8 @@ if FastMCP is not None and MCP_TOKEN:
             "(write the whole day's queue; operator ticks are preserved). For the "
             "Launch Path study plan (the private Path tab): get_launch_path, then "
             "set_launch_plan with every phase you want to keep — it replaces the "
-            "whole plan."
+            "whole plan. After testing an item's check, record it with "
+            "set_launch_check."
         ),
     )
 
@@ -2396,28 +2449,44 @@ if FastMCP is not None and MCP_TOKEN:
     @mcp.tool(annotations=_RO)
     def get_launch_path() -> dict:
         """Read the Launch Path study plan behind the private Path tab:
-        {done, settings, plan, updatedAt}. `plan` is {phases:[{id, name, tag, why,
-        interview, items:[{id, track, title, detail}]}]}, or null while the site
-        still shows its built-in default plan. `settings.days` holds one day count
-        per phase; phases run back to back from `settings.start`. `done` lists the
-        ticked item ids."""
+        {done, settings, plan, checks, updatedAt}. `plan` is {phases:[{id, name,
+        tag, why, interview, items:[{id, track, title, detail, steps:[{id, title,
+        mins}]}]}]}, or null while the site still shows its built-in default plan.
+        `settings.days` holds one day count per phase; phases run back to back from
+        `settings.start`; `settings.end` (optional) is the sprint's last day. `done`
+        lists the ticked step and item ids. `checks` maps an item id to its latest
+        check result {passed, score, date}."""
         try:
             return launch_path_get()
         except HTTPException as e:
             return _http_err(e)
 
     @mcp.tool(annotations={**_WR, "destructiveHint": True})
-    def set_launch_plan(phases: list[dict], days: list[int], start: Optional[str] = None) -> dict:
+    def set_launch_plan(
+        phases: list[dict], days: list[int], start: Optional[str] = None, end: Optional[str] = None
+    ) -> dict:
         """REPLACE the whole Launch Path plan: `phases` (1-8, same shape as
         get_launch_path's plan.phases; ids are lowercase a-z, 0-9 and '-', unique
-        across phases and items; track is one of DSA, AI, SWE, STORY, RA) and
-        `days` (one day count per phase, 1-90). `start` ('YYYY-MM-DD') moves the
-        plan's first day; omit it to keep the stored one. Any phase you leave out
-        is gone, so call get_launch_path first and send back what you keep. Ticks
-        and the other settings are kept. Every saved plan is snapshotted in the
+        across phases, items and steps; track is one of DSA, AI, SWE, STORY, RA)
+        and `days` (one day count per phase, 1-90). An item's `steps` (up to 20,
+        each {id, title, mins}) make it a goal with a ladder of small steps; its
+        `detail` is then the goal's check. `start` ('YYYY-MM-DD') moves the plan's
+        first day and `end` sets the sprint's last day; omit either to keep the
+        stored one. Any phase you leave out is gone, so call get_launch_path first
+        and send back what you keep. Ticks, check results and the other settings
+        are kept. Every saved plan is snapshotted in the
         shadow history, so a replaced one can be recovered by hand. Returns the
         new state, or {"error": ...} if the plan is invalid (nothing stored)."""
-        return _launch_plan_set(phases, days, start)
+        return _launch_plan_set(phases, days, start, end)
+
+    @mcp.tool(annotations=_WR)
+    def set_launch_check(item_id: str, passed: bool, score: str = "") -> dict:
+        """Record the result of testing one plan item's check: `passed` true marks
+        the item done on the Path tab, false leaves it open. `score` is a short
+        label such as "3/3" or "2 of 3, 28 min" (up to 40 characters). Only the
+        latest result per item is kept. Returns the new state, or {"error": ...}
+        if the item isn't in the stored plan."""
+        return _launch_check_set(item_id, passed, score)
 
     # Stateless Streamable-HTTP app, mounted under the secret token prefix.
     # Final endpoint for the connector: https://<host>/mcp/<MCP_TOKEN>/

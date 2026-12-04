@@ -3,10 +3,10 @@
 // Hover details ride on `data-tip` attributes, read by the tooltip in LaunchPath.
 // Text goes through useT(): English is the key, zh/charts.ts holds the Chinese.
 
-import { heatLevel, projectTotal, type DayLog, type LaunchSettings } from "@/lib/launchPath";
-import { KCOL, TL, TRACKS } from "./data";
+import { heatLevel, progress, projectTotal, type DayLog, type LaunchSettings } from "@/lib/launchPath";
+import { TL, TRACKS } from "./data";
 import { useT } from "./i18n";
-import { DAY, addDays, allItems, daysBetween, hm, iso, pD, planEnd, type Phase, type SchedBlock } from "./plan";
+import { DAY, addDays, allItems, daysBetween, iso, pD, sprintEnd, startedPhases, type Phase } from "./plan";
 
 const ISO_RE = /^\d{4}-\d{2}-\d{2}$/;
 const VS15 = "︎"; // text-style variation selector for astro glyphs
@@ -35,24 +35,25 @@ function DayAxis({ x, y0, t0, t1 }: { x: (d: Date) => number; y0: number; t0: Da
 export function Roadmap({ settings, phases, done, today }: { settings: LaunchSettings; phases: Phase[]; done: Set<string>; today: string }) {
   const { t, fmt } = useT();
   const W = 900, H = 150, L = 12, R = 888;
-  const t0 = pD(addDays(settings.start, -2)), t1 = pD(addDays(planEnd(phases), 3));
+  const t0 = pD(addDays(settings.start, -2)), t1 = pD(addDays(sprintEnd(settings, phases), 3));
   const x = (d: Date) => L + ((R - L) * (d.getTime() - t0.getTime())) / (t1.getTime() - t0.getTime());
   const td = pD(today);
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="viz" role="img" aria-label={t("Roadmap of the study phases")}>
       <line x1={L} x2={R} y1={120} y2={120} className="tick" />
       <DayAxis x={x} y0={120} t0={t0} t1={t1} />
-      {phases.map((p) => {
+      {/* Only phases that have started: the road behind you and the stretch you're on. */}
+      {startedPhases(phases, today).map((p) => {
         const a = x(pD(p.start)) + 1, b = x(nextDay(p.end)) - 1, w = b - a;
-        const n = p.items.filter((i) => done.has(i.id)).length, f = p.items.length ? n / p.items.length : 0;
+        const { n, total } = progress(p.items, done), f = total ? n / total : 0;
         const name = t(p.name);
-        const tip = t("{name} · {start} – {end} · {n}/{total} done", { name, start: fmt(p.start), end: fmt(p.end), n, total: p.items.length });
+        const tip = t("{name} · {start} – {end} · {n}/{total} done", { name, start: fmt(p.start), end: fmt(p.end), n, total });
         const first = name.split(" ")[0];
         const nm = textW(name) + 4 < w ? name : textW(first) + 4 < w ? first : "";
         return (
           <g key={p.id}>
             {nm && <text x={a + 2} y={46} className="lbl">{nm}</text>}
-            <text x={a + 2} y={62} className="sublbl">{`${n}/${p.items.length}`}</text>
+            <text x={a + 2} y={62} className="sublbl">{`${n}/${total}`}</text>
             <rect x={a} y={70} width={w} height={30} rx={4} fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth={1} data-tip={tip} />
             {f > 0 && <rect x={a} y={70} width={Math.max(4, w * f)} height={30} rx={4} fill="var(--accent)" data-tip={tip} />}
           </g>
@@ -80,7 +81,8 @@ export function Roadmap({ settings, phases, done, today }: { settings: LaunchSet
 export function CumChart({ settings, phases, logs, today }: { settings: LaunchSettings; phases: Phase[]; logs: Record<string, DayLog>; today: string }) {
   const { t, fmtS } = useT();
   const W = 900, H = 230, L = 40, R = 820, T = 16, B = 196;
-  const t0 = pD(settings.start), t1 = pD(planEnd(phases)), n = daysBetween(settings.start, planEnd(phases));
+  const end = sprintEnd(settings, phases);
+  const t0 = pD(settings.start), t1 = pD(end), n = daysBetween(settings.start, end);
   const span = Math.max(1, n);
   const x = (d: Date) => L + ((R - L) * ((d.getTime() - t0.getTime()) / DAY)) / span;
   // Days logged before the start date count toward the total from day one.
@@ -97,7 +99,7 @@ export function CumChart({ settings, phases, logs, today }: { settings: LaunchSe
   }
   // Projection: the average so far (today counted as a day) carried to the end.
   const elapsed = Math.min(n + 1, Math.max(0, daysBetween(settings.start, today) + 1));
-  const proj = cum > 0 && elapsed > 0 && today <= planEnd(phases) ? projectTotal(cum, elapsed, n + 1) : null;
+  const proj = cum > 0 && elapsed > 0 && today <= end ? projectTotal(cum, elapsed, n + 1) : null;
   const ymax = Math.max(settings.goal, cum, proj ?? 0) * 1.05;
   const y = (v: number) => B - ((B - T) * v) / ymax;
   const plan = (ds: string) => (settings.goal * daysBetween(settings.start, ds)) / span;
@@ -115,14 +117,13 @@ export function CumChart({ settings, phases, logs, today }: { settings: LaunchSe
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="viz" role="img" aria-label={t("Cumulative problems solved versus plan pace")}>
       {grid}
-      {/* Green where you're ahead of the dashed plan, orange where you're behind. */}
+      {/* The gap to the dashed goal line, in one calm colour either way. */}
       {pts.slice(1).map(([ds, v], i) => {
         const [pa, va] = pts[i];
         const xa = x(pD(pa)), xb = x(pD(ds));
-        const ahead = va + v >= plan(pa) + plan(ds);
         return (
           <path key={ds} d={`M${xa} ${y(va)} L${xb} ${y(v)} L${xb} ${y(plan(ds))} L${xa} ${y(plan(pa))}Z`}
-            fill={ahead ? "var(--accent-soft)" : "var(--warm-soft)"} />
+            fill="var(--accent-soft)" />
         );
       })}
       <line x1={x(t0)} y1={y(0)} x2={x(t1)} y2={y(settings.goal)} stroke="var(--muted)" strokeWidth={2} strokeDasharray="6 4" />
@@ -154,50 +155,6 @@ export function CumChart({ settings, phases, logs, today }: { settings: LaunchSe
         </>
       )}
       <DayAxis x={x} y0={B} t0={t0} t1={t1} />
-    </svg>
-  );
-}
-
-export function DayBar({ schedule }: { schedule: SchedBlock[] }) {
-  const { t, lang } = useT();
-  const W = 900, H = 86, L = 8, R = 892;
-  const s0 = schedule[0].start, s1 = schedule[schedule.length - 1].start + schedule[schedule.length - 1].mins;
-  const x = (m: number) => L + ((R - L) * (m - s0)) / (s1 - s0);
-  const hours = [];
-  for (let h = Math.ceil(s0 / 60) * 60; h <= s1; h += 60)
-    hours.push(
-      <g key={h}>
-        <line x1={x(h)} x2={x(h)} y1={52} y2={58} className="tick" />
-        <text x={x(h)} y={74} className="axis" textAnchor="middle">{hm(h)}</text>
-      </g>,
-    );
-  // Chinese glyphs are about twice as wide as the 6.4px Latin estimate.
-  const fits = (s: string, w: number) => (lang === "zh" ? textW(s) : s.length * 6.4) < w - 10;
-  const clip = (s: string, w: number) => {
-    let out = "";
-    for (const ch of s) {
-      if (!fits(out + ch + "…", w)) return out + "…";
-      out += ch;
-    }
-    return out;
-  };
-  return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="viz" role="img" aria-label={t("Today's study blocks laid out across the day")}>
-      {schedule.map((b) => {
-        const a = x(b.start) + 1, w = x(b.start + b.mins) - a - 1;
-        const title = t(b.title), first = title.split(" ")[0];
-        const label = b.k === "lc" ? "LeetCode" : fits(title, w) ? title : lang === "zh" && !fits(first, w) ? clip(first, w) : first;
-        return (
-          <g key={b.start}>
-            <rect x={a} y={10} width={Math.max(2, w)} height={38} rx={4} fill={KCOL[b.k]}
-              data-tip={`${hm(b.start)}–${hm(b.start + b.mins)} · ${title}${b.desc ? " — " + t(b.desc) : ""}`} />
-            {b.k !== "brk" && w > 70 && (
-              <text x={a + 6} y={33} style={{ font: "600 11.5px var(--f-body)", fill: "#fff", pointerEvents: "none" }}>{label}</text>
-            )}
-          </g>
-        );
-      })}
-      {hours}
     </svg>
   );
 }
@@ -509,7 +466,7 @@ export function Gantt({ phases, today }: { phases: Phase[]; today: string }) {
   const x = (d: Date) => LB + ((R - LB) * (d.getTime() - t0.getTime())) / (t1.getTime() - t0.getTime());
   const D = pD;
   const rows: [string, [Date, Date, string, BarStyle, string][]][] = [
-    ["Your plan", phases.map((p) => [D(p.start), nextDay(p.end), p.name, "plan", `${t(p.name)} · ${fmt(p.start)} – ${fmt(p.end)}`])],
+    ["Your plan", startedPhases(phases, today).map((p) => [D(p.start), nextDay(p.end), p.name, "plan", `${t(p.name)} · ${fmt(p.start)} – ${fmt(p.end)}`])],
     ["BaZi luck pillar", [
       [t0, D("2028-04-01"), "庚申 正财 · steady wages", "neutral", "庚申 luck (Apr 2018 – Apr 2028): Direct Wealth. Turn skill into a paycheck."],
       [D("2028-04-01"), t1, "己未 食神 · craft", "good", "己未 luck (Apr 2028 – 2038): Eating God. Calm, sustained craft."],
@@ -595,7 +552,7 @@ const HEAT = ["var(--empty)", "var(--h1)", "var(--h2)", "var(--h3)", "var(--h4)"
  * still ahead stay hollow, so the runway left is always visible. */
 export function Heatmap({ settings, phases, logs, today }: { settings: LaunchSettings; phases: Phase[]; logs: Record<string, DayLog>; today: string }) {
   const { t, lang, fmtS } = useT();
-  const end = planEnd(phases);
+  const end = sprintEnd(settings, phases);
   const c = 24, gap = 4, step = c + gap, L = 34, T = 26;
   const mon = addDays(settings.start, -((pD(settings.start).getDay() + 6) % 7));
   const weeks = Math.ceil((daysBetween(mon, end) + 1) / 7);
@@ -628,7 +585,7 @@ export function Heatmap({ settings, phases, logs, today }: { settings: LaunchSet
       {(lang === "zh" ? ["周一", "", "周三", "", "周五", "", "周日"] : ["Mon", "", "Wed", "", "Fri", "", "Sun"]).map((d, i) => d && (
         <text key={d} x={0} y={T + i * step + 16} className="axis">{d}</text>
       ))}
-      {phases.map((p, i) => {
+      {startedPhases(phases, today).map((p, i) => {
         const x1 = L + col(p.start) * step, x2 = L + col(p.end) * step + c;
         const cur = today >= p.start && today <= p.end;
         return (

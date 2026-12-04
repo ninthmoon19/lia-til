@@ -1,43 +1,19 @@
-// The parts of the tab that don't depend on state: the weekly rotation table,
+// The parts of the tab that don't depend on state: the study rules,
 // the chart reading, the timeline list and the toolkit. Text ported verbatim.
 
-import type { ReactNode } from "react";
 import { BaziPlate, NatalWheel, ZiweiGrid } from "./charts";
 import { RULES, TL } from "./data";
 import { useT } from "./i18n";
 
-export function WeekRotation() {
-  const { t, lang } = useT();
-  const sep = lang === "zh" ? "：" : ": ";
-  const row = (label: string, text: string) => <><b>{t(label)}</b>{sep}{t(text)}</>;
-  const rows: [string, ReactNode, ReactNode][] = [
-    ["Mon", row("AI engineering", "LLM concepts or the lia-reading RAG upgrade"), t("Same")],
-    ["Tue", row("SWE fundamentals", "HTTP, SQL, Git, testing"), row("System design lite", "URL shortener, rate limiter, cache, queue")],
-    ["Wed", row("Research (RA)", "writing sample first, then professor emails"), t("Same")],
-    ["Thu", row("AI engineering", "agent loop, evals, tradeoff answers"), row("AI system design", "RAG support bot + eval pipeline")],
-    ["Fri", row("Behavioral", "record one STAR story, one resume pass"), t("Same")],
-    ["Sat", row("Research build day", "paper reading or project work for the writing sample, the one allowed rabbit hole"), t("Same")],
-    ["Sun", row("Weekly review", "check pace, redo every failed problem, set next week's patterns"), t("Same")],
-  ];
+export function StudyRules() {
+  const { t } = useT();
   return (
     <>
-      <div className="tablebox">
-        <table>
-          <thead>
-            <tr><th>{t("Day")}</th><th>{t("Rotating track (block 4)")}</th><th>{t("In interview mode (last phase)")}</th></tr>
-          </thead>
-          <tbody>
-            {rows.map(([d, a, b]) => (
-              <tr key={d}><td>{t(d)}</td><td>{a}</td><td>{b}</td></tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
       <div className="grid3">
         <div className="card">
           <span className="label">{t("Spaced redo")}</span>
           <h3>{t("1, 3, 7 days later")}</h3>
-          <p>{t("Every new problem comes back three times. Block 3 is only these redos. If you can't rewrite it cleanly on day 7, it goes back into the queue.")}</p>
+          <p>{t("Every new problem comes back three times. The redo time is only these redos. If you can't rewrite it cleanly on day 7, it goes back into the queue.")}</p>
         </div>
         <div className="card">
           <span className="label">{t("Stuck rule")}</span>

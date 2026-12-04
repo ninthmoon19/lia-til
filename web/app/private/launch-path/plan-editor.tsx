@@ -116,10 +116,6 @@ export function PlanEditor({ plan, days, done, onSave, onClose }: {
               <span>{t("Why this phase")}</span>
               <textarea rows={2} value={p.why} maxLength={PLAN_LIMITS.why} onChange={(e) => setPhase(pi, { why: e.target.value })} />
             </label>
-            <label className="pe-check pe-wide">
-              <input type="checkbox" checked={p.interview} onChange={(e) => setPhase(pi, { interview: e.target.checked })} />
-              <span>{t("Interview mode: the daily schedule turns block 2 into a timed mock during this phase")}</span>
-            </label>
           </div>
 
           <ul className="pe-items">

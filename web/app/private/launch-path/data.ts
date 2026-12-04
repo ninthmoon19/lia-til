@@ -1,5 +1,5 @@
 // Static content of the Launch Path tab: the four phases and their checklist,
-// the chart-derived timeline, the operating rules and the daily block template.
+// the chart-derived timeline, the operating rules and the daily time budget.
 // Ported verbatim from the original single-file page.
 
 import type { PlanItem as Item, PlanPhase, Track } from "@/lib/launchPath";
@@ -107,56 +107,34 @@ export const TL: [string, string, string, string, "" | "warm"][] = [
 ];
 
 export const RULES: [string, string][] = [
-  ["LeetCode first, every day", "About 60% of study time is LeetCode, placed in the morning while focus is freshest. Everything else fits around it, never the other way."],
+  ["LeetCode first, every day", "About half of study time is LeetCode, placed while focus is freshest. Everything else fits around it, never the other way."],
   ["Count outcomes, not hours", "A problem counts only if you can rewrite it from scratch a day later. Log new, no-hint and redo numbers every day. The charts on Today keep you honest."],
   ["Output-first", "Every block ends with something made: a card, a note, a recorded explanation. Your charts all say you learn by expressing (伤官格, 文星拱命, Moon on the MC in Gemini)."],
-  ["One rabbit hole a week", "Mercury–Pluto deep dives are a strength once they're scheduled. Saturday's block 4 gets one. On weekdays, park the idea in a list and move on."],
+  ["One rabbit hole a week", "Mercury–Pluto deep dives are a strength once they're scheduled. Give it one slot a week. On the other days, park the idea in a list and move on."],
   ["Argue to learn", 'For every concept, answer "why this and not the alternative, and when would you switch?" This turns ENTP debate energy into interview answers.'],
   ["Learn with people", "Peer mocks, body doubling, a study buddy. Jupiter in the 7th, 右弼化科 in friends, 天乙贵人 on the hour pillar: help reliably comes through others."],
-  ["Six hours is a ceiling", "The whole sprint sits in the 2026 fire year (unfavorable). No all-nighters and no 10-hour days. A minimum viable day still counts."],
+  ["Rest is part of the plan", "The whole sprint sits in the 2026 fire year (unfavorable). Long days need a real stop: no all-nighters, and one half-day off every week. A minimum viable day still counts."],
   ["Read details twice", "Mercury in detriment plus 文曲化忌 this decade: typos, wrong dates, missed clauses. Resume, applications and offer letters get a slow second read out loud."],
 ];
 
-/** One study day. `w` blocks scale with the hours setting (weights are minutes
- * of a 6-hour day); `m` breaks are fixed minutes. `p4` overrides the block in
- * the last phase. */
-export type BlockKind = "lc" | "brk" | "trk" | "out";
-export type Block = { k: BlockKind; w?: number; m?: number; t: string; d?: string; p4?: [string, string] };
-export const BLOCKS: Block[] = [
-  { k: "lc", w: 90, t: "LeetCode · new problems", d: "Pattern of the phase. Say the approach out loud before typing." },
-  { k: "brk", m: 15, t: "Break" },
-  {
-    k: "lc",
-    w: 75,
-    t: "LeetCode · new problems, set 2",
-    d: "Same pattern, a step harder.",
-    p4: ["LeetCode · timed mock", "2 problems in 45 min, out loud, recorded."],
-  },
-  { k: "brk", m: 60, t: "Lunch" },
-  { k: "lc", w: 60, t: "LeetCode · redo + flashcards", d: "Problems from 1, 3 and 7 days ago. Rewrite them without looking." },
-  { k: "brk", m: 15, t: "Break" },
-  { k: "trk", w: 90, t: "Rotating track", d: "" },
-  { k: "brk", m: 15, t: "Break" },
-  { k: "out", w: 45, t: "Output + applications", d: "Log the day, write one note or card, then send applications." },
+/** Where a full study day's hours go: a budget, not a timetable. `w` is each
+ * block's share, in minutes of a 10.75-hour day; the page scales it to the
+ * hours setting. The order here is not an order to work in. */
+export type BlockKind = "lc" | "trk" | "out";
+export type Block = { k: BlockKind; w: number; t: string; d: string };
+export const BUDGET: Block[] = [
+  { k: "lc", w: 180, t: "LeetCode · new problems", d: "This week's patterns. Say the approach out loud before typing." },
+  { k: "lc", w: 120, t: "LeetCode · redo and review", d: "Problems you missed, rewritten without looking, then explained out loud." },
+  { k: "trk", w: 90, t: "CS basics", d: "SQL, operating systems, networking and Python reading, in rotation." },
+  { k: "out", w: 60, t: "Resume drill", d: "One project a day. Three answers out loud: why this tool, what the alternative was, what the tradeoff was." },
+  { k: "trk", w: 60, t: "Resume tech + system design", d: "The ideas behind your own resume first, then junior system design." },
+  { k: "out", w: 30, t: "Behavioral", d: "One STAR story, told out loud with a timer." },
+  { k: "trk", w: 45, t: "Research dose", d: "A small piece of math or machine learning every day. End with a one-sentence takeaway." },
+  { k: "out", w: 60, t: "Checks and log", d: "A quick check on what you did, a timed mock later in the sprint, and the day's log." },
 ];
 
-/** Block 4 by weekday (0 = Sunday). */
-export const TRACKDAY: Record<number, [string, string]> = {
-  1: ["AI engineering", "LLM concepts or the lia-reading RAG upgrade."],
-  2: ["SWE fundamentals", "HTTP, SQL, Git, testing."],
-  3: ["Research (RA)", "Writing sample first, then professor emails."],
-  4: ["AI engineering", "Agent loop, evals, or a tradeoff answer."],
-  5: ["Behavioral", "Record one STAR story; one resume pass."],
-  6: ["Research build day", "Paper reading or project work for the writing sample. The one allowed rabbit hole."],
-  0: ["Weekly review", "Check pace, redo every failed problem, set next week's patterns."],
-};
-export const P4TRACK: Record<number, [string, string]> = {
-  2: ["System design lite", "URL shortener, rate limiter, cache, queue."],
-  4: ["AI system design", "Design a RAG support bot and its eval pipeline."],
-};
 export const KCOL: Record<BlockKind, string> = {
   lc: "var(--s1)",
   trk: "var(--s2)",
   out: "var(--s3)",
-  brk: "var(--neutral-soft)",
 };

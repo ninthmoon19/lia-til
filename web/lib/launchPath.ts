@@ -10,6 +10,9 @@ export type LaunchSettings = {
   dayStart: string; // HH:MM
   dailyNew: number; // new problems per day, 1-15
   goal: number; // total problem goal, 10-1000
+  /** Optional last day of the sprint. The pace numbers run to it when it is later
+   * than the last phase's end, so a plan written one week at a time keeps its horizon. */
+  end?: string; // YYYY-MM-DD
 };
 
 /** One day's LeetCode results. */
@@ -55,7 +58,8 @@ export function parseSettings(raw: unknown): LaunchSettings | null {
   if (!isIsoDate(s.start) || typeof s.dayStart !== "string" || !HM.test(s.dayStart)) return null;
   if (!(hours >= 1 && hours <= 12) || dailyNew === null || goal === null) return null;
   if (days.length < 1 || days.length > PLAN_LIMITS.phases || days.some((d) => d === null)) return null;
-  return { start: s.start, days: days as number[], hours, dayStart: s.dayStart, dailyNew, goal };
+  if (s.end != null && !isIsoDate(s.end)) return null;
+  return { start: s.start, days: days as number[], hours, dayStart: s.dayStart, dailyNew, goal, ...(s.end ? { end: s.end } : {}) };
 }
 
 // ---- the editable plan ---------------------------------------------------------
@@ -65,11 +69,18 @@ export function parseSettings(raw: unknown): LaunchSettings | null {
 
 export const TRACK_IDS = ["DSA", "AI", "SWE", "STORY", "RA"] as const;
 export type Track = (typeof TRACK_IDS)[number];
-export type PlanItem = { id: string; track: Track; title: string; detail: string };
+/** One small step toward an item, ticked by its id like an item. `mins` is a rough size (0 = none given). */
+export type PlanStep = { id: string; title: string; mins: number };
+/** With `steps`, an item is a goal: the steps are ticked one by one, `detail` is
+ * the goal's check, and the goal is done when that check is passed (a CheckResult),
+ * not when someone ticks it. */
+export type PlanItem = { id: string; track: Track; title: string; detail: string; steps?: PlanStep[] };
+/** The latest result of testing one goal's check. */
+export type CheckResult = { passed: boolean; score: string; date: string };
 /** `interview` switches the daily schedule to mock-interview blocks during the phase. */
 export type PlanPhase = { id: string; name: string; tag: string; why: string; interview: boolean; items: PlanItem[] };
 
-export const PLAN_LIMITS = { phases: 8, items: 40, name: 80, tag: 40, why: 600, title: 120, detail: 300 } as const;
+export const PLAN_LIMITS = { phases: 8, items: 40, steps: 20, name: 80, tag: 40, why: 600, title: 120, detail: 300, step: 200 } as const;
 const PLAN_ID = /^[a-z0-9-]{1,64}$/;
 
 const text = (v: unknown, max: number): string | null => {
@@ -97,12 +108,51 @@ export function parsePlan(raw: unknown): PlanPhase[] | null {
       const r = i as Record<string, unknown>;
       const title = text(r.title, PLAN_LIMITS.title), detail = text(r.detail ?? "", PLAN_LIMITS.detail);
       if (!fresh(r.id) || !title || detail === null || !TRACK_IDS.includes(r.track as Track)) return null;
-      items.push({ id: r.id, track: r.track as Track, title, detail });
+      const rawSteps = r.steps ?? [];
+      if (!Array.isArray(rawSteps) || rawSteps.length > PLAN_LIMITS.steps) return null;
+      const steps: PlanStep[] = [];
+      for (const st of rawSteps) {
+        if (!st || typeof st !== "object") return null;
+        const u = st as Record<string, unknown>;
+        const stepTitle = text(u.title, PLAN_LIMITS.step), mins = intIn(u.mins ?? 0, 0, 600);
+        if (!fresh(u.id) || !stepTitle || mins === null) return null;
+        steps.push({ id: u.id, title: stepTitle, mins });
+      }
+      items.push({ id: r.id, track: r.track as Track, title, detail, ...(steps.length ? { steps } : {}) });
     }
     out.push({ id: q.id, name, tag, why, interview: q.interview === true, items });
   }
   return out;
 }
+
+/** Keep the well-formed check results from stored data; drop the rest. */
+export function parseChecks(raw: unknown): Record<string, CheckResult> {
+  const out: Record<string, CheckResult> = {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+  for (const [id, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!PLAN_ID.test(id) || !v || typeof v !== "object") continue;
+    const c = v as Record<string, unknown>;
+    if (typeof c.passed !== "boolean" || !isIsoDate(c.date)) continue;
+    out[id] = { passed: c.passed, score: typeof c.score === "string" ? c.score.slice(0, 40) : "", date: c.date };
+  }
+  return out;
+}
+
+/** Progress in small units, so every ticked step moves the bars: a goal with
+ * steps counts each step plus one for its check; a plain item counts one. */
+export function progress(items: PlanItem[], done: ReadonlySet<string>): { n: number; total: number } {
+  let n = 0, total = 0;
+  for (const it of items) {
+    const steps = it.steps ?? [];
+    total += steps.length + 1;
+    n += steps.filter((s) => done.has(s.id)).length + (done.has(it.id) ? 1 : 0);
+  }
+  return { n, total };
+}
+
+/** The first step of a goal not ticked yet, or null when all are (or it has none). */
+export const nextStep = (it: PlanItem, done: ReadonlySet<string>): PlanStep | null =>
+  (it.steps ?? []).find((s) => !done.has(s.id)) ?? null;
 
 /** One day count per phase: keep the ones there are, give new phases `fill` days. */
 export const fitDays = (days: number[], n: number, fill = 14): number[] =>

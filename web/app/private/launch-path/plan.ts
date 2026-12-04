@@ -1,9 +1,9 @@
-// Pure plan math: dates, phases, the daily schedule and the outcome stats.
+// Pure plan math: dates, phases, the daily time budget and the outcome stats.
 // Every date is a local-calendar "YYYY-MM-DD" string; nothing here reads the clock
 // except todayISO(), so the rest is deterministic.
 
 import type { DayLog, LaunchSettings, PlanPhase } from "@/lib/launchPath";
-import { BLOCKS, P4TRACK, TRACKDAY, type BlockKind } from "./data";
+import { BUDGET, type BlockKind } from "./data";
 
 export const DAY = 86_400_000;
 
@@ -47,6 +47,22 @@ export const allItems = (phases: PlanPhase[]) => phases.flatMap((p) => p.items.m
 
 export const planEnd = (phases: Phase[]) => phases[phases.length - 1].end;
 
+/** The sprint's last day: the `end` setting when it is later than the last phase.
+ * A plan written one week at a time ends with the current week, so without this
+ * the pace numbers would treat that week as the whole sprint. */
+export const sprintEnd = (s: LaunchSettings, phases: Phase[]) => {
+  const last = planEnd(phases);
+  return s.end && s.end > last ? s.end : last;
+};
+
+/** The phases that have started: finished ones and the current one. Later phases
+ * stay out of the page's views until their turn, so only the work in front of
+ * you is on screen. */
+export const startedPhases = (phases: Phase[], today: string) => {
+  const cur = phaseFor(phases, today);
+  return phases.filter((p) => p.start <= cur.end);
+};
+
 export function phaseFor(phases: Phase[], d: string): Phase {
   return (
     phases.find((p) => d >= p.start && d <= p.end) ?? (d < phases[0].start ? phases[0] : phases[phases.length - 1])
@@ -62,24 +78,13 @@ export function fitPhases(s: LaunchSettings, finish: string): number[] {
   return nd;
 }
 
-export type SchedBlock = { k: BlockKind; start: number; mins: number; title: string; desc: string };
+export type BudgetBlock = { k: BlockKind; mins: number; title: string; desc: string };
 
-export function buildSchedule(s: LaunchSettings, phases: Phase[], date: string): SchedBlock[] {
-  const p4 = phaseFor(phases, date).interview;
-  const dow = pD(date).getDay();
-  const f = (s.hours * 60) / 360;
-  let t = toMin(s.dayStart);
-  const out: SchedBlock[] = [];
-  for (const b of BLOCKS) {
-    const mins = b.k === "brk" ? b.m! : Math.max(10, Math.round((b.w! * f) / 5) * 5);
-    let title = b.t;
-    let desc = b.d ?? "";
-    if (b.k === "trk") [title, desc] = (p4 && P4TRACK[dow]) || TRACKDAY[dow];
-    if (p4 && b.p4) [title, desc] = b.p4;
-    out.push({ k: b.k, start: t, mins, title, desc });
-    t += mins;
-  }
-  return out;
+/** The day's time budget, scaled to the hours setting and rounded to 5 minutes. */
+export function buildBudget(s: LaunchSettings): BudgetBlock[] {
+  const full = BUDGET.reduce((a, b) => a + b.w, 0);
+  const f = (s.hours * 60) / full;
+  return BUDGET.map((b) => ({ k: b.k, mins: Math.max(5, Math.round((b.w * f) / 5) * 5), title: b.t, desc: b.d }));
 }
 
 const active = (l?: DayLog) => !!l && l.newCount + l.redo > 0;
@@ -117,7 +122,7 @@ export function stats(s: LaunchSettings, phases: Phase[], logs: Record<string, D
     streak++;
     d = addDays(d, -1);
   }
-  const end = planEnd(phases);
+  const end = sprintEnd(s, phases);
   const total = daysBetween(s.start, end) + 1;
   const elapsed = Math.min(total, Math.max(0, daysBetween(s.start, today) + 1));
   const expected = Math.round((s.goal * elapsed) / total);
