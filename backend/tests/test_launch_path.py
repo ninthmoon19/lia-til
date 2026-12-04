@@ -137,3 +137,48 @@ def test_plan_is_validated():
     for p in bad:
         assert client.patch("/api/launch-path", json={"plan": p}, headers=ADMIN).status_code == 422, p
     assert client.patch("/api/launch-path", json={"plan": PLAN}, headers=SCOPED).status_code == 401
+
+
+# ---- set_launch_plan (the MCP tool's core) ---------------------------------------
+
+WEEK = {"id": "bc-w01", "name": "Week 1 · Dec 4–10", "tag": "Bootcamp", "why": "aim", "interview": False,
+        "items": [{"id": "bc-w01-g1", "track": "SWE", "title": "G1 · Python", "detail": "3/3 unseen"}]}
+
+
+def test_set_launch_plan_replaces_plan_and_keeps_ticks_and_settings():
+    client.patch("/api/launch-path", json={"settings": SETTINGS, "tick": {"id": "p1-py", "done": True}}, headers=ADMIN)
+    out = main._launch_plan_set([WEEK], [7], "2026-12-04")
+    assert "error" not in out, out
+    got = client.get("/api/launch-path", headers=ADMIN).json()
+    assert [p["id"] for p in got["plan"]["phases"]] == ["bc-w01"]
+    assert got["settings"] == {**SETTINGS, "days": [7], "start": "2026-12-04"}
+    assert got["done"] == ["p1-py"]
+    # Omitting start keeps the stored one.
+    main._launch_plan_set([WEEK, {**WEEK, "id": "bc-w02", "items": []}], [7, 7])
+    assert client.get("/api/launch-path", headers=ADMIN).json()["settings"]["start"] == "2026-12-04"
+
+
+def test_set_launch_plan_without_stored_settings_uses_the_web_defaults():
+    out = main._launch_plan_set([WEEK], [7], "2026-12-04")
+    assert out["settings"] == {"start": "2026-12-04", "days": [7], "hours": 6, "dayStart": "09:00", "dailyNew": 4, "goal": 220}
+
+
+def test_set_launch_plan_refuses_bad_input_and_stores_nothing():
+    for phases, days, start in (
+        ([WEEK], [7, 7], None),  # day count mismatch
+        ([WEEK, WEEK], [7, 7], None),  # duplicate ids
+        ([{**WEEK, "id": "Bad Id"}], [7], None),
+        ([WEEK], [0], None),
+        ([WEEK], [7], "Dec 4"),
+        ([], [], None),
+    ):
+        assert "error" in main._launch_plan_set(phases, days, start), (phases, days, start)
+    assert client.get("/api/launch-path", headers=ADMIN).json()["plan"] is None
+
+
+def test_set_launch_plan_is_shadow_backed_up():
+    main._launch_plan_set([WEEK], [7], "2026-12-04")
+    main._launch_plan_set([{**WEEK, "name": "Renamed"}], [7])
+    with main.SessionLocal() as s:
+        n = s.execute(main.text("select count(*) from shadow_history where kind = 'launch_path'")).scalar()
+    assert n >= 2

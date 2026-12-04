@@ -13,7 +13,7 @@ from datetime import date as date_type, datetime, timedelta, timezone
 from typing import Annotated, Literal, Optional
 
 from fastapi import Depends, FastAPI, Header, HTTPException
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from sqlalchemy import func, select, text
 
 from db import Base, SessionLocal, engine
@@ -715,8 +715,9 @@ def daily_log_section_put(date: str, body: SectionIn):
 # Launch Path plan state (the private /private/launch-path tab). One small JSON
 # document in site_meta: the checklist ticks, the plan settings and (once edited
 # on the Path tab) the phases and their checklist items. The per-day
-# results live in daily_logs as a "Launch Path" section, not here. MASTER-only:
-# the scoped daily-log key has no business moving the plan around.
+# results live in daily_logs as a "Launch Path" section, not here. Over HTTP it is
+# MASTER-only: the scoped daily-log key has no business moving the plan around.
+# The MCP connector (MCP_TOKEN) can read it and replace the plan (set_launch_plan).
 # ===========================================================================
 LAUNCH_PATH_KEY = "launch_path"
 
@@ -821,6 +822,33 @@ def launch_path_patch(body: LaunchPathPatch):
         _shadow(session, "launch_path", LAUNCH_PATH_KEY, "patch", doc)
         session.commit()
         return {**doc, "updatedAt": row.updated_at}
+
+
+# Used by set_launch_plan when nothing is stored yet; mirrors DEFAULT_SETTINGS in
+# web/lib/launchPath.ts (start and days are always replaced by the caller).
+_LAUNCH_DEFAULT_SETTINGS = {"start": "2026-11-18", "hours": 6, "dayStart": "09:00", "dailyNew": 4, "goal": 220}
+
+
+def _launch_plan_set(phases: list[dict], days: list[int], start: Optional[str] = None) -> dict:
+    """Replace the whole Launch Path plan in one write: the phases, one day count
+    per phase, and optionally the start date. The other settings (hours, dayStart,
+    dailyNew, goal) and every tick are kept. Validation is the HTTP API's own
+    models, so a bad plan is refused before anything is stored. The write goes
+    through launch_path_patch, which snapshots every saved state in shadow_history
+    (kind "launch_path"). /api/shadow/restore doesn't replay that kind, so an
+    earlier plan is recovered by hand from its snapshot."""
+    try:
+        plan = LaunchPlan(phases=phases)
+        if len(days) != len(plan.phases):
+            return {"error": "422: days needs exactly one entry per phase"}
+        current = launch_path_get()
+        base = current["settings"] or _LAUNCH_DEFAULT_SETTINGS
+        settings = LaunchSettings(**{**base, "days": days, "start": start or base["start"]})
+    except ValidationError as e:
+        return {"error": f"422: {e.errors(include_url=False)}"}
+    except HTTPException as e:
+        return {"error": f"{e.status_code}: {e.detail}"}
+    return launch_path_patch(LaunchPathPatch(plan=plan, settings=settings))
 
 
 # ===========================================================================
@@ -2124,8 +2152,10 @@ def shadow_restore(kind: Optional[str] = None, key: Optional[str] = None, before
 # The tools call the SAME handlers as the HTTP API, so every write still flows
 # through _shadow() append-only backup. Scope: daily-log + index full CRUD, PLUS
 # application STATUS updates (list + set_application_status only — for logging a
-# rejection/offer straight from email). Still NEVER exposed via MCP: application
-# create/delete/bulk, résumé, leetcode, or any delete beyond daily-log.
+# rejection/offer straight from email), PLUS reading and replacing the Launch
+# Path plan (so a study-planning session can sync a week without a sign-in).
+# Still NEVER exposed via MCP: application create/delete/bulk, résumé, leetcode,
+# or any delete beyond daily-log.
 # Upgrade path (Option 2): swap the URL token for OAuth / a header check; tools
 # stay identical.
 # ===========================================================================
@@ -2157,7 +2187,10 @@ if FastMCP is not None and MCP_TOKEN:
             "then set_application_status(appNum, ...). They cannot create, delete, "
             "or bulk-edit applications. For the daily sourcing run: list_applied_index "
             "(dedup), get_to_apply_queue (today's On Deck queue), put_to_apply_queue "
-            "(write the whole day's queue; operator ticks are preserved)."
+            "(write the whole day's queue; operator ticks are preserved). For the "
+            "Launch Path study plan (the private Path tab): get_launch_path, then "
+            "set_launch_plan with every phase you want to keep — it replaces the "
+            "whole plan."
         ),
     )
 
@@ -2359,6 +2392,32 @@ if FastMCP is not None and MCP_TOKEN:
         duplicate only when its URL / ATS job id matches; same company + title alone
         is NOT proof — queue it and say so in the note."""
         return _applied_index()
+
+    @mcp.tool(annotations=_RO)
+    def get_launch_path() -> dict:
+        """Read the Launch Path study plan behind the private Path tab:
+        {done, settings, plan, updatedAt}. `plan` is {phases:[{id, name, tag, why,
+        interview, items:[{id, track, title, detail}]}]}, or null while the site
+        still shows its built-in default plan. `settings.days` holds one day count
+        per phase; phases run back to back from `settings.start`. `done` lists the
+        ticked item ids."""
+        try:
+            return launch_path_get()
+        except HTTPException as e:
+            return _http_err(e)
+
+    @mcp.tool(annotations={**_WR, "destructiveHint": True})
+    def set_launch_plan(phases: list[dict], days: list[int], start: Optional[str] = None) -> dict:
+        """REPLACE the whole Launch Path plan: `phases` (1-8, same shape as
+        get_launch_path's plan.phases; ids are lowercase a-z, 0-9 and '-', unique
+        across phases and items; track is one of DSA, AI, SWE, STORY, RA) and
+        `days` (one day count per phase, 1-90). `start` ('YYYY-MM-DD') moves the
+        plan's first day; omit it to keep the stored one. Any phase you leave out
+        is gone, so call get_launch_path first and send back what you keep. Ticks
+        and the other settings are kept. Every saved plan is snapshotted in the
+        shadow history, so a replaced one can be recovered by hand. Returns the
+        new state, or {"error": ...} if the plan is invalid (nothing stored)."""
+        return _launch_plan_set(phases, days, start)
 
     # Stateless Streamable-HTTP app, mounted under the secret token prefix.
     # Final endpoint for the connector: https://<host>/mcp/<MCP_TOKEN>/
