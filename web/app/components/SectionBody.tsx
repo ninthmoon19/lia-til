@@ -40,7 +40,7 @@ function highlight(code: string): ReactNode[] {
   return out;
 }
 
-function CodeBlock({ code, lang }: { code: string; lang?: string }) {
+export function CodeBlock({ code, lang }: { code: string; lang?: string }) {
   return (
     <div className="my-2 overflow-hidden rounded-lg border border-neutral-200 bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-950">
       {lang && (

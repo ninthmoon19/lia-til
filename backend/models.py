@@ -161,6 +161,25 @@ class StudyNote(Base):
     tags = Column(JSON)  # list[str]
 
 
+class StudyTopic(Base):
+    """One bootcamp study topic: a single-idea lesson written for one step (or a
+    short run of steps) of a Launch Path goal. `body` is markdown. PRIVATE — a
+    topic can draw on personal material, so it is served only behind the admin
+    secret (unlike study_notes, which are public)."""
+
+    __tablename__ = "study_topics"
+
+    slug = Column(String(80), primary_key=True)  # e.g. "w01-t01-big-o"
+    week = Column(Integer)  # bootcamp week number, 1-based
+    n = Column(Integer)  # order within the week
+    title = Column(Text)
+    goal = Column(String(200))  # label of the weekly goal it serves
+    item_id = Column(String(80))  # that goal's Launch Path item id, e.g. "bc-w01-g2"
+    mins = Column(Integer)  # estimated minutes
+    body = Column(Text)  # markdown
+    updated_at = Column(String(10))  # "YYYY-MM-DD", set server-side on write
+
+
 class DailyLog(Base):
     """One curated public entry per day (checked items + one-line summary/note).
     Private sections (Success Diary / PhD / etc.) are NOT stored here yet — they

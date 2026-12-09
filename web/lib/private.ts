@@ -118,3 +118,42 @@ export async function getLaunchPath(): Promise<LaunchPathState | null> {
   if (!data) return null;
   return { done: Array.isArray(data.done) ? data.done : [], settings: data.settings ?? null, plan: data.plan ?? null, checks: data.checks ?? null, updatedAt: data.updatedAt ?? null };
 }
+
+export type StudyTopicMeta = {
+  slug: string;
+  week: number;
+  n: number;
+  title: string;
+  goal: string;
+  itemId: string;
+  mins: number;
+  updatedAt: string | null;
+};
+export type StudyTopic = StudyTopicMeta & { body: string };
+
+/** List the bootcamp study topics (no bodies), ordered by week then position.
+ * Master-only on the backend. Returns `null` when the backend can't be reached. */
+export async function getStudyTopics(): Promise<StudyTopicMeta[] | null> {
+  const base = process.env.API_URL?.replace(/\/$/, "");
+  const secret = process.env.BACKEND_SECRET;
+  if (!base || !secret) return null;
+  const data = await fetchJsonWithRetry<{ topics: StudyTopicMeta[] }>(`${base}/api/study-topics`, {
+    headers: { "x-admin-secret": secret },
+  });
+  if (!data) return null;
+  return Array.isArray(data.topics) ? data.topics : [];
+}
+
+/** Fetch one study topic with its markdown body. Call it only for a slug that
+ * getStudyTopics() listed: an unknown slug is a 404, which the retrying fetch
+ * can't tell apart from a cold backend. The slug is checked here because it
+ * becomes part of the request path. Returns `null` when it can't be loaded. */
+export async function getStudyTopic(slug: string): Promise<StudyTopic | null> {
+  const base = process.env.API_URL?.replace(/\/$/, "");
+  const secret = process.env.BACKEND_SECRET;
+  if (!base || !secret) return null;
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) || slug.length > 80) return null;
+  return fetchJsonWithRetry<StudyTopic>(`${base}/api/study-topics/${slug}`, {
+    headers: { "x-admin-secret": secret },
+  });
+}

@@ -28,6 +28,7 @@ from models import (
     ShadowHistory,
     SiteMeta,
     StudyNote,
+    StudyTopic,
     ToApply,
 )
 
@@ -2103,6 +2104,123 @@ def study_notes_bulk(entries: list[StudyNoteFull]):
 
 
 # ===========================================================================
+# Study topics (bootcamp). PK = slug. One markdown lesson per topic, grouped by
+# week. PRIVATE: every route needs the master secret. The MCP connector
+# (MCP_TOKEN) can list, read, write and delete them, and each write or delete is
+# snapshotted in shadow_history (kind "study_topic").
+# ===========================================================================
+_TOPIC_SLUG = r"^[a-z0-9]+(?:-[a-z0-9]+)*$"
+
+
+class StudyTopicBody(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    body: str = Field(min_length=1, max_length=200_000)
+    week: int = Field(ge=1, le=60)
+    n: int = Field(ge=1, le=200)
+    goal: str = Field(default="", max_length=200)
+    item_id: str = Field(default="", max_length=80)
+    mins: int = Field(default=0, ge=0, le=600)
+
+
+def _serialize_study_topic(r: StudyTopic, with_body: bool = True) -> dict:
+    out = {
+        "slug": r.slug,
+        "week": r.week,
+        "n": r.n,
+        "title": r.title,
+        "goal": r.goal or "",
+        "itemId": r.item_id or "",
+        "mins": r.mins or 0,
+        "updatedAt": r.updated_at,
+    }
+    if with_body:
+        out["body"] = r.body or ""
+    return out
+
+
+def _check_topic_slug(slug: str) -> None:
+    if len(slug) > 80 or not re.match(_TOPIC_SLUG, slug):
+        raise HTTPException(status_code=422, detail="slug must be lowercase a-z, 0-9 and '-', up to 80 characters")
+
+
+@app.get("/api/study-topics", dependencies=[Depends(require_admin)])
+def study_topics():
+    """PRIVATE — every topic without its body, ordered by week then position."""
+    if SessionLocal is None:
+        raise HTTPException(status_code=503, detail="db unavailable")
+    with SessionLocal() as session:
+        rows = session.execute(select(StudyTopic)).scalars().all()
+        rows.sort(key=lambda r: (r.week or 0, r.n or 0, r.slug))
+        return {"topics": [_serialize_study_topic(r, with_body=False) for r in rows]}
+
+
+@app.get("/api/study-topics/{slug}", dependencies=[Depends(require_admin)])
+def study_topic_get(slug: str):
+    """PRIVATE — one topic with its markdown body."""
+    if SessionLocal is None:
+        raise HTTPException(status_code=503, detail="db unavailable")
+    with SessionLocal() as session:
+        row = session.get(StudyTopic, slug)
+        if row is None:
+            raise HTTPException(status_code=404, detail="not found")
+        return _serialize_study_topic(row)
+
+
+@app.put("/api/study-topics/{slug}", dependencies=[Depends(require_admin)])
+def study_topic_put(slug: str, body: StudyTopicBody):
+    """PRIVATE — create or replace one topic."""
+    _check_topic_slug(slug)
+    if SessionLocal is None:
+        raise HTTPException(status_code=503, detail="db unavailable")
+    with SessionLocal() as session:
+        row = session.get(StudyTopic, slug)
+        created = row is None
+        if created:
+            row = StudyTopic(slug=slug)
+            session.add(row)
+        row.title = body.title
+        row.body = body.body
+        row.week = body.week
+        row.n = body.n
+        row.goal = body.goal
+        row.item_id = body.item_id
+        row.mins = body.mins
+        row.updated_at = date_type.today().isoformat()
+        _shadow(session, "study_topic", slug, "put", _serialize_study_topic(row))
+        session.commit()
+        return {"created": created, **_serialize_study_topic(row, with_body=False)}
+
+
+@app.delete("/api/study-topics/{slug}", dependencies=[Depends(require_admin)])
+def study_topic_delete(slug: str):
+    """PRIVATE — delete one topic. Its last state is kept in shadow_history."""
+    if SessionLocal is None:
+        raise HTTPException(status_code=503, detail="db unavailable")
+    with SessionLocal() as session:
+        row = session.get(StudyTopic, slug)
+        if row is None:
+            raise HTTPException(status_code=404, detail="not found")
+        _shadow(session, "study_topic", slug, "delete", _serialize_study_topic(row))
+        session.delete(row)
+        session.commit()
+        return {"deleted": slug}
+
+
+def _study_topic_put_from_tool(slug: str, fields: dict) -> dict:
+    """set_study_topic's handler: validate like the HTTP route, but answer a bad
+    topic with {"error": ...} so the model can read what to fix."""
+    try:
+        body = StudyTopicBody(**fields)
+    except ValidationError as e:
+        first = e.errors()[0]
+        return {"error": f"422: {'.'.join(str(p) for p in first['loc'])}: {first['msg']}"}
+    try:
+        return study_topic_put(slug, body)
+    except HTTPException as e:
+        return {"error": f"{e.status_code}: {e.detail}"}
+
+
+# ===========================================================================
 # Shadow backup / recovery (P2·S6+). Append-only history of every scoped-key-
 # writable change (daily_logs + index), written server-side by _shadow(). Both
 # routes are MASTER-ONLY (require_admin) — the scoped DAILYLOG_SECRET can trigger
@@ -2243,7 +2361,9 @@ if FastMCP is not None and MCP_TOKEN:
             "Launch Path study plan (the private Path tab): get_launch_path, then "
             "set_launch_plan with every phase you want to keep — it replaces the "
             "whole plan. After testing an item's check, record it with "
-            "set_launch_check."
+            "set_launch_check. For bootcamp study topics (the private Study page): "
+            "list_study_topics, get_study_topic, and set_study_topic, which creates "
+            "or replaces one topic's markdown."
         ),
     )
 
@@ -2487,6 +2607,50 @@ if FastMCP is not None and MCP_TOKEN:
         latest result per item is kept. Returns the new state, or {"error": ...}
         if the item isn't in the stored plan."""
         return _launch_check_set(item_id, passed, score)
+
+    @mcp.tool(annotations=_RO)
+    def list_study_topics() -> dict:
+        """List the bootcamp study topics on the private Study page, ordered by
+        week then position: {topics:[{slug, week, n, title, goal, itemId, mins,
+        updatedAt}]}. Bodies are left out; call get_study_topic(slug) for one."""
+        try:
+            return study_topics()
+        except HTTPException as e:
+            return _http_err(e)
+
+    @mcp.tool(annotations=_RO)
+    def get_study_topic(slug: str) -> dict:
+        """Read one study topic with its markdown `body`."""
+        try:
+            return study_topic_get(slug)
+        except HTTPException as e:
+            return _http_err(e)
+
+    @mcp.tool(annotations=_WR)
+    def set_study_topic(
+        slug: str, title: str, body: str, week: int, n: int, goal: str = "", item_id: str = "", mins: int = 0
+    ) -> dict:
+        """Create or REPLACE one study topic. `slug` is lowercase a-z, 0-9 and
+        '-' (e.g. "w01-t01-big-o") and is the topic's address on the site, so keep
+        it stable. `body` is the whole lesson in markdown: headings, lists,
+        tables, fenced code, > quotes, and <details><summary>…</summary>…</details>
+        for folded self-test answers. `week` is the bootcamp week and `n` the
+        topic's position in that week. `goal` is the weekly goal's label and
+        `item_id` that goal's Launch Path item id (e.g. "bc-w01-g2"); `mins` is
+        the time estimate. Every write is snapshotted in the shadow history.
+        Returns the stored topic without its body, or {"error": ...}."""
+        return _study_topic_put_from_tool(
+            slug, {"title": title, "body": body, "week": week, "n": n, "goal": goal, "item_id": item_id, "mins": mins}
+        )
+
+    @mcp.tool(annotations=_DEL)
+    def delete_study_topic(slug: str) -> dict:
+        """Delete one study topic from the Study page. Its last state stays in the
+        shadow history. Returns {"deleted": slug} or {"error": ...}."""
+        try:
+            return study_topic_delete(slug)
+        except HTTPException as e:
+            return _http_err(e)
 
     # Stateless Streamable-HTTP app, mounted under the secret token prefix.
     # Final endpoint for the connector: https://<host>/mcp/<MCP_TOKEN>/
