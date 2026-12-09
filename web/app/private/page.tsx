@@ -24,6 +24,11 @@ const AREAS = [
     title: "Launch Path",
     blurb: "The two-month LeetCode-first sprint: today's plan, phases, results log and pacing.",
   },
+  {
+    href: "/private/study",
+    title: "Study",
+    blurb: "The bootcamp's study topics: one idea each, with a self-test at the end.",
+  },
   // Résumés card hidden — résumé display is skipped for now. The /private/resume
   // route + backend stay dormant; re-add this card to turn it back on.
 ];
