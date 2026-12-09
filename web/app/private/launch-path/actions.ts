@@ -55,6 +55,11 @@ export async function savePlan(rawPlan: unknown, rawSettings: unknown): Promise<
   return backend("/api/launch-path", "PATCH", { plan: { phases }, settings });
 }
 
+/** Swap the stored plan with the one the last plan write replaced. */
+export async function restorePreviousPlan(): Promise<Result> {
+  return backend("/api/launch-path", "PATCH", { restorePrev: true });
+}
+
 /** Save one day's results as the "Launch Path" section of that day's log. */
 export async function saveDayLog(date: string, raw: Partial<Record<keyof DayLog, unknown>>): Promise<Result> {
   if (!isIsoDate(date)) return { ok: false, error: "Pick a date first." };

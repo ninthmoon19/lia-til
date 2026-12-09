@@ -102,7 +102,11 @@ export async function getFullResumes(): Promise<ResumeRow[] | null> {
   return data.resumes ?? [];
 }
 
-export type LaunchPathState = { done: string[]; settings: unknown; plan: unknown; checks: unknown; updatedAt: string | null };
+export type LaunchPathState = {
+  done: string[]; settings: unknown; plan: unknown; checks: unknown; updatedAt: string | null;
+  /** {plan, days} for the stored plan the last plan write replaced, or null. */
+  prevPlan: unknown;
+};
 
 /** Fetch the Launch Path plan state (checklist ticks, plan settings and the saved plan) from the
  * backend's master-only endpoint. `settings` is untrusted JSON (null until first
@@ -116,7 +120,7 @@ export async function getLaunchPath(): Promise<LaunchPathState | null> {
     headers: { "x-admin-secret": secret },
   });
   if (!data) return null;
-  return { done: Array.isArray(data.done) ? data.done : [], settings: data.settings ?? null, plan: data.plan ?? null, checks: data.checks ?? null, updatedAt: data.updatedAt ?? null };
+  return { done: Array.isArray(data.done) ? data.done : [], settings: data.settings ?? null, plan: data.plan ?? null, checks: data.checks ?? null, updatedAt: data.updatedAt ?? null, prevPlan: data.prevPlan ?? null };
 }
 
 export type StudyTopicMeta = {
@@ -128,6 +132,8 @@ export type StudyTopicMeta = {
   itemId: string;
   mins: number;
   updatedAt: string | null;
+  /** On the public Study page. Off until Lia presses Publish on the topic. */
+  public: boolean;
 };
 export type StudyTopic = StudyTopicMeta & { body: string };
 

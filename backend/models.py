@@ -163,9 +163,9 @@ class StudyNote(Base):
 
 class StudyTopic(Base):
     """One bootcamp study topic: a single-idea lesson written for one step (or a
-    short run of steps) of a Launch Path goal. `body` is markdown. PRIVATE — a
-    topic can draw on personal material, so it is served only behind the admin
-    secret (unlike study_notes, which are public)."""
+    short run of steps) of a Launch Path goal. `body` is markdown. PRIVATE until
+    its `public` switch is turned on: a topic can draw on personal material, so
+    by default it is served only behind the admin secret."""
 
     __tablename__ = "study_topics"
 
@@ -178,6 +178,9 @@ class StudyTopic(Base):
     mins = Column(Integer)  # estimated minutes
     body = Column(Text)  # markdown
     updated_at = Column(String(10))  # "YYYY-MM-DD", set server-side on write
+    # Off by default. Turned on by hand from the private Study page; only then is
+    # the topic served by the public /api/public/study-topics routes.
+    public = Column(Boolean, server_default=text("false"), default=False, nullable=False)
 
 
 class DailyLog(Base):
