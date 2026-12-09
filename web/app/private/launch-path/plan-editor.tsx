@@ -70,7 +70,7 @@ export function PlanEditor({ plan, days, done, onSave, onClose }: {
   };
 
   const restore = async () => {
-    if (!window.confirm(t("Go back to the default plan? Your own phases and items will be replaced."))) return;
+    if (!window.confirm(t("Replace your plan with the built-in sample plan? Your goals and steps leave the page. \"Bring back previous plan\" on the Path tab undoes this."))) return;
     setBusy(true);
     setStatus({ text: "Saving…" });
     // The default phases come back with their default lengths, not whatever
@@ -158,7 +158,7 @@ export function PlanEditor({ plan, days, done, onSave, onClose }: {
         </button>
         {!isDefault && (
           <button type="button" className="btn ghost" onClick={restore} disabled={busy}>
-            <RotateCcw aria-hidden="true" className="ico" />{t("Restore default plan")}
+            <RotateCcw aria-hidden="true" className="ico" />{t("Use built-in sample plan")}
           </button>
         )}
         {st && <span className={"status" + (status.err ? " err" : "")} role="status">{st}</span>}

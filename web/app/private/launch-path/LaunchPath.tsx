@@ -9,7 +9,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, 
 import Link from "next/link";
 import { CalendarClock, CircleCheckBig, Clock3, Lightbulb, Map as MapIcon, Orbit, Pencil, RotateCcw, Sparkles, Sun, Wrench, type LucideIcon } from "lucide-react";
 import { bumpLog, cleanLog, isIsoDate, nextStep, progress, type CheckResult, type DayLog, type LaunchSettings, type PlanItem, type PlanPhase, type Tap } from "@/lib/launchPath";
-import { saveDayLog, savePlan, saveSettings, setTick } from "./actions";
+import { restorePreviousPlan, saveDayLog, savePlan, saveSettings, setTick } from "./actions";
 import { CumChart, Gantt, Heatmap, Roadmap, SprintRing, Tracks } from "./charts";
 import { DEFAULT_PLAN, KCOL } from "./data";
 import {
@@ -59,6 +59,8 @@ const useHash = () => useSyncExternalStore(subscribeHash, () => window.location.
 export type LaunchPathProps = {
   initialPlan: PlanPhase[];
   initialSettings: LaunchSettings;
+  /** First phase of the plan the last plan write replaced ("" = the built-in plan); null when none is kept. */
+  prevPlanName: string | null;
   initialDone: string[];
   /** Latest check result per goal. Read-only here: results are recorded when a check is taken. */
   initialChecks: Record<string, CheckResult>;
@@ -86,7 +88,7 @@ export default function LaunchPath(props: LaunchPathProps) {
   );
 }
 
-function LaunchPathClient({ initialPlan, initialSettings, initialDone, initialChecks: checks, initialLogs }: LaunchPathProps) {
+function LaunchPathClient({ initialPlan, initialSettings, prevPlanName, initialDone, initialChecks: checks, initialLogs }: LaunchPathProps) {
   const [plan, setPlan] = useState(initialPlan);
   const [settings, setSettings] = useState(initialSettings);
   const [done, setDone] = useState(() => new Set(initialDone));
@@ -273,6 +275,7 @@ function LaunchPathClient({ initialPlan, initialSettings, initialDone, initialCh
       )}
       {view === "path" && (
         <PathView settings={settings} plan={plan} phases={phases} cur={cur} done={done} checks={checks} today={today} status={setStatus}
+          prevPlanName={prevPlanName}
           onChange={changeSettings} onToggle={toggle} onStatus={setSetStatus} onSavePlan={changePlan} />
       )}
       {view === "day" && (
@@ -734,9 +737,9 @@ function Budget({ settings }: { settings: LaunchSettings }) {
   );
 }
 
-function PathView({ settings, plan, phases, cur, done, checks, today, status, onChange, onToggle, onStatus, onSavePlan }: {
+function PathView({ settings, plan, phases, cur, done, checks, today, status, prevPlanName, onChange, onToggle, onStatus, onSavePlan }: {
   settings: LaunchSettings; plan: PlanPhase[]; phases: Phase[]; cur: Phase; done: Set<string>;
-  checks: Record<string, CheckResult>; today: string; status: Status;
+  checks: Record<string, CheckResult>; today: string; status: Status; prevPlanName: string | null;
   onChange: (patch: Partial<LaunchSettings>) => void; onToggle: (id: string, on: boolean) => void;
   onStatus: (s: Status) => void; onSavePlan: (plan: PlanPhase[] | null, days: number[]) => Promise<Status>;
 }) {
@@ -755,6 +758,16 @@ function PathView({ settings, plan, phases, cur, done, checks, today, status, on
     onChange({ end: f });
   };
   const fit = () => onChange({ days: fitPhases(settings, end) });
+  // Undo for a replaced or dropped plan. The page holds the plan it loaded with,
+  // so after the swap it reloads to show what is stored now.
+  const bringBack = async () => {
+    const name = prevPlanName ? prevPlanName : t("the built-in plan");
+    if (!window.confirm(t("Swap the current plan for the previous one ({name})? The same button swaps them back.", { name }))) return;
+    onStatus({ text: "Saving…" });
+    const res = await restorePreviousPlan();
+    if (res.ok) window.location.reload();
+    else onStatus({ text: "Not saved: {e}", vars: { e: res.error }, err: true });
+  };
 
   return (
     <section className="view">
@@ -803,9 +816,16 @@ function PathView({ settings, plan, phases, cur, done, checks, today, status, on
       <div className="ph-row plan-head">
         <h3>{t("Phases and checklist")}</h3>
         {!editing && (
-          <button type="button" className="btn ghost" onClick={() => setEditing(true)}>
-            <Pencil aria-hidden="true" className="ico" />{t("Edit plan")}
-          </button>
+          <span className="ph-row">
+            {prevPlanName !== null && (
+              <button type="button" className="btn ghost" onClick={bringBack}>
+                <RotateCcw aria-hidden="true" className="ico" />{t("Bring back previous plan")}
+              </button>
+            )}
+            <button type="button" className="btn ghost" onClick={() => setEditing(true)}>
+              <Pencil aria-hidden="true" className="ico" />{t("Edit plan")}
+            </button>
+          </span>
         )}
       </div>
       {editing ? (

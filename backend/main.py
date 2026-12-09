@@ -161,6 +161,12 @@ async def lifespan(_app: FastAPI):
                 conn.execute(text("ALTER TABLE applications ADD COLUMN IF NOT EXISTS apply_url TEXT"))
         except Exception:
             pass
+        # study_topics.public — the table already exists in prod.
+        try:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE study_topics ADD COLUMN IF NOT EXISTS public BOOLEAN NOT NULL DEFAULT false"))
+        except Exception:
+            pass
         # to_apply.backup — reserve rows; the table already exists in prod.
         try:
             with engine.begin() as conn:
@@ -800,6 +806,8 @@ class LaunchPathPatch(BaseModel):
     tick: Optional[LaunchTick] = None
     plan: Optional[LaunchPlan] = None
     check: Optional[LaunchCheck] = None
+    # Swap the stored plan with the one the last plan write replaced (`prevPlan`).
+    restorePrev: bool = False
 
 
 def _launch_doc(row: Optional[SiteMeta]) -> dict:
@@ -811,13 +819,15 @@ def _launch_doc(row: Optional[SiteMeta]) -> dict:
     settings = doc.get("settings") if isinstance(doc.get("settings"), dict) else None
     plan = doc.get("plan") if isinstance(doc.get("plan"), dict) else None
     checks = doc.get("checks") if isinstance(doc.get("checks"), dict) else {}
-    return {"done": [d for d in done if isinstance(d, str)], "settings": settings, "plan": plan, "checks": checks}
+    prev = doc.get("prevPlan") if isinstance(doc.get("prevPlan"), dict) else None
+    return {"done": [d for d in done if isinstance(d, str)], "settings": settings, "plan": plan, "checks": checks, "prevPlan": prev}
 
 
 @app.get("/api/launch-path", dependencies=[Depends(require_admin)])
 def launch_path_get():
-    """PRIVATE — {done, settings, plan, checks, updatedAt}; settings and plan are null until
-    first saved. `checks` maps an item id to its latest check result {passed, score, date}."""
+    """PRIVATE — {done, settings, plan, checks, prevPlan, updatedAt}; settings and plan are null until
+    first saved. `checks` maps an item id to its latest check result {passed, score, date}.
+    `prevPlan` is {plan, days} for the stored plan the last plan write replaced, or null."""
     if SessionLocal is None:
         raise HTTPException(status_code=503, detail="db unavailable")
     with SessionLocal() as session:
@@ -837,10 +847,27 @@ def launch_path_patch(body: LaunchPathPatch):
             row = SiteMeta(key=LAUNCH_PATH_KEY)
             session.add(row)
         doc = _launch_doc(row)
+        # What is stored now, kept so a plan write can be undone: the plan (None =
+        # the built-in default) and its day counts.
+        was = {"plan": doc["plan"], "days": (doc["settings"] or {}).get("days")}
+        if body.restorePrev:
+            if "plan" in body.model_fields_set or body.settings is not None:
+                raise HTTPException(status_code=422, detail="restorePrev can't be combined with plan or settings")
+            prev = doc["prevPlan"]
+            if prev is None:
+                raise HTTPException(status_code=409, detail="no previous plan is stored")
+            doc["plan"] = prev.get("plan")
+            if doc["settings"] and prev.get("days"):
+                doc["settings"] = {**doc["settings"], "days": prev["days"]}
+            doc["prevPlan"] = was
         if body.settings is not None:
             doc["settings"] = body.settings.model_dump(exclude_none=True)
         if "plan" in body.model_fields_set:
-            doc["plan"] = body.plan.model_dump() if body.plan is not None else None
+            new_plan = body.plan.model_dump() if body.plan is not None else None
+            # Only a stored plan is worth keeping: replacing the default loses nothing.
+            if was["plan"] is not None and new_plan != was["plan"]:
+                doc["prevPlan"] = was
+            doc["plan"] = new_plan
         if body.tick is not None:
             done = [d for d in doc["done"] if d != body.tick.id]
             if body.tick.done:
@@ -2105,9 +2132,11 @@ def study_notes_bulk(entries: list[StudyNoteFull]):
 
 # ===========================================================================
 # Study topics (bootcamp). PK = slug. One markdown lesson per topic, grouped by
-# week. PRIVATE: every route needs the master secret. The MCP connector
-# (MCP_TOKEN) can list, read, write and delete them, and each write or delete is
-# snapshotted in shadow_history (kind "study_topic").
+# week. PRIVATE by default: every /api/study-topics route needs the master secret.
+# A topic whose `public` switch is on (set by hand from the private Study page)
+# is also served, read-only, by /api/public/study-topics. The MCP connector
+# (MCP_TOKEN) can list, read, write and delete topics but not publish them, and
+# each write, delete or switch is snapshotted in shadow_history (kind "study_topic").
 # ===========================================================================
 _TOPIC_SLUG = r"^[a-z0-9]+(?:-[a-z0-9]+)*$"
 
@@ -2132,9 +2161,17 @@ def _serialize_study_topic(r: StudyTopic, with_body: bool = True) -> dict:
         "itemId": r.item_id or "",
         "mins": r.mins or 0,
         "updatedAt": r.updated_at,
+        "public": bool(r.public),
     }
     if with_body:
         out["body"] = r.body or ""
+    return out
+
+
+def _serialize_public_topic(r: StudyTopic, with_body: bool = True) -> dict:
+    """The public shape: no Launch Path item id and no switch (it is always on)."""
+    out = _serialize_study_topic(r, with_body)
+    del out["itemId"], out["public"]
     return out
 
 
@@ -2176,7 +2213,7 @@ def study_topic_put(slug: str, body: StudyTopicBody):
         row = session.get(StudyTopic, slug)
         created = row is None
         if created:
-            row = StudyTopic(slug=slug)
+            row = StudyTopic(slug=slug, public=False)
             session.add(row)
         row.title = body.title
         row.body = body.body
@@ -2189,6 +2226,49 @@ def study_topic_put(slug: str, body: StudyTopicBody):
         _shadow(session, "study_topic", slug, "put", _serialize_study_topic(row))
         session.commit()
         return {"created": created, **_serialize_study_topic(row, with_body=False)}
+
+
+class StudyTopicVisibility(BaseModel):
+    public: bool
+
+
+@app.patch("/api/study-topics/{slug}/visibility", dependencies=[Depends(require_admin)])
+def study_topic_visibility(slug: str, body: StudyTopicVisibility):
+    """PRIVATE — turn one topic's public switch on or off. Nothing else changes."""
+    if SessionLocal is None:
+        raise HTTPException(status_code=503, detail="db unavailable")
+    with SessionLocal() as session:
+        row = session.get(StudyTopic, slug)
+        if row is None:
+            raise HTTPException(status_code=404, detail="not found")
+        row.public = body.public
+        _shadow(session, "study_topic", slug, "publish" if body.public else "unpublish", _serialize_study_topic(row))
+        session.commit()
+        return _serialize_study_topic(row, with_body=False)
+
+
+@app.get("/api/public/study-topics")
+def public_study_topics():
+    """PUBLIC — the topics whose switch is on, without bodies, by week then position."""
+    if SessionLocal is None:
+        raise HTTPException(status_code=503, detail="db unavailable")
+    with SessionLocal() as session:
+        rows = session.execute(select(StudyTopic).where(StudyTopic.public.is_(True))).scalars().all()
+        rows.sort(key=lambda r: (r.week or 0, r.n or 0, r.slug))
+        return {"topics": [_serialize_public_topic(r, with_body=False) for r in rows]}
+
+
+@app.get("/api/public/study-topics/{slug}")
+def public_study_topic_get(slug: str):
+    """PUBLIC — one topic with its body, only while its switch is on. A private
+    topic answers 404, the same as one that doesn't exist."""
+    if SessionLocal is None:
+        raise HTTPException(status_code=503, detail="db unavailable")
+    with SessionLocal() as session:
+        row = session.get(StudyTopic, slug)
+        if row is None or not row.public:
+            raise HTTPException(status_code=404, detail="not found")
+        return _serialize_public_topic(row)
 
 
 @app.delete("/api/study-topics/{slug}", dependencies=[Depends(require_admin)])
@@ -2569,13 +2649,15 @@ if FastMCP is not None and MCP_TOKEN:
     @mcp.tool(annotations=_RO)
     def get_launch_path() -> dict:
         """Read the Launch Path study plan behind the private Path tab:
-        {done, settings, plan, checks, updatedAt}. `plan` is {phases:[{id, name,
+        {done, settings, plan, checks, prevPlan, updatedAt}. `plan` is {phases:[{id, name,
         tag, why, interview, items:[{id, track, title, detail, steps:[{id, title,
         mins}]}]}]}, or null while the site still shows its built-in default plan.
         `settings.days` holds one day count per phase; phases run back to back from
         `settings.start`; `settings.end` (optional) is the sprint's last day. `done`
         lists the ticked step and item ids. `checks` maps an item id to its latest
-        check result {passed, score, date}."""
+        check result {passed, score, date}. `prevPlan` is {plan, days} for the
+        stored plan the last plan write replaced (null if none): the site's "Bring
+        back previous plan" button swaps it back in."""
         try:
             return launch_path_get()
         except HTTPException as e:
@@ -2612,7 +2694,9 @@ if FastMCP is not None and MCP_TOKEN:
     def list_study_topics() -> dict:
         """List the bootcamp study topics on the private Study page, ordered by
         week then position: {topics:[{slug, week, n, title, goal, itemId, mins,
-        updatedAt}]}. Bodies are left out; call get_study_topic(slug) for one."""
+        updatedAt, public}]}. Bodies are left out; call get_study_topic(slug) for
+        one. `public` says whether Lia has put the topic on the public Study page;
+        only she can change it, from the site."""
         try:
             return study_topics()
         except HTTPException as e:
@@ -2637,7 +2721,9 @@ if FastMCP is not None and MCP_TOKEN:
         for folded self-test answers. `week` is the bootcamp week and `n` the
         topic's position in that week. `goal` is the weekly goal's label and
         `item_id` that goal's Launch Path item id (e.g. "bc-w01-g2"); `mins` is
-        the time estimate. Every write is snapshotted in the shadow history.
+        the time estimate. A new topic starts private; rewriting one keeps its
+        public switch as it is, so a public topic's new text is public at once.
+        Every write is snapshotted in the shadow history.
         Returns the stored topic without its body, or {"error": ...}."""
         return _study_topic_put_from_tool(
             slug, {"title": title, "body": body, "week": week, "n": n, "goal": goal, "item_id": item_id, "mins": mins}

@@ -50,11 +50,16 @@ export default async function LaunchPathPage() {
   // A stored plan replaces the default one; the day counts follow its length.
   const phases = parsePlan(plan.plan) ?? DEFAULT_PLAN;
   const settings = parseSettings(plan.settings) ?? DEFAULT_SETTINGS;
+  // The plan the last plan write replaced, if one is kept: its first phase's
+  // name, or "" when it was the built-in plan. null = nothing to bring back.
+  const prev = plan.prevPlan && typeof plan.prevPlan === "object" ? (plan.prevPlan as { plan?: unknown }) : null;
+  const prevPlanName = prev ? (parsePlan(prev.plan)?.[0]?.name ?? "") : null;
   return (
     <div className={fonts}>
       <LaunchPath
         initialPlan={phases}
         initialSettings={{ ...settings, days: fitDays(settings.days, phases.length) }}
+        prevPlanName={prevPlanName}
         initialDone={plan.done}
         initialChecks={parseChecks(plan.checks)}
         initialLogs={logsFromDailyLog(daily)}

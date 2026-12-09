@@ -61,7 +61,7 @@ def test_section_upsert_is_gated_and_validated():
 def test_launch_path_starts_empty():
     r = client.get("/api/launch-path", headers=ADMIN)
     assert r.status_code == 200
-    assert r.json() == {"done": [], "settings": None, "plan": None, "checks": {}, "updatedAt": None}
+    assert r.json() == {"done": [], "settings": None, "plan": None, "checks": {}, "prevPlan": None, "updatedAt": None}
 
 
 def test_settings_round_trip():
@@ -239,3 +239,56 @@ def test_settings_end_is_optional_and_validated():
     client.patch("/api/launch-path", json={"settings": SETTINGS}, headers=ADMIN)
     assert "end" not in client.get("/api/launch-path", headers=ADMIN).json()["settings"]
     assert client.patch("/api/launch-path", json={"settings": {**SETTINGS, "end": "Jan 28"}}, headers=ADMIN).status_code == 422
+
+
+# ---- undo for a replaced plan -----------------------------------------------------
+
+
+def test_a_settings_only_write_keeps_the_plan_steps_and_ticks():
+    plan = {"phases": [{"id": "w1", "name": "Week 1", "items": [
+        {"id": "g1", "track": "DSA", "title": "Goal", "steps": [{"id": "s1", "title": "Step"}]}]}]}
+    client.patch("/api/launch-path", json={"plan": plan, "settings": {**SETTINGS, "days": [7]}}, headers=ADMIN)
+    client.patch("/api/launch-path", json={"tick": {"id": "s1", "done": True}}, headers=ADMIN)
+    r = client.patch("/api/launch-path", json={"settings": {**SETTINGS, "days": [7], "start": "2026-12-09"}}, headers=ADMIN)
+    assert r.status_code == 200
+    got = client.get("/api/launch-path", headers=ADMIN).json()
+    assert got["plan"]["phases"][0]["items"][0]["steps"][0]["id"] == "s1"
+    assert got["done"] == ["s1"] and got["settings"]["start"] == "2026-12-09"
+    assert got["prevPlan"] is None
+
+
+def test_dropping_a_plan_keeps_it_as_the_previous_plan_and_restore_swaps_them():
+    client.patch("/api/launch-path", json={"plan": PLAN, "settings": {**SETTINGS, "days": [10, 20]}}, headers=ADMIN)
+    # "Restore default plan" on the site: the plan goes, with the default day counts.
+    client.patch("/api/launch-path", json={"plan": None, "settings": SETTINGS}, headers=ADMIN)
+    got = client.get("/api/launch-path", headers=ADMIN).json()
+    assert got["plan"] is None
+    assert [p["id"] for p in got["prevPlan"]["plan"]["phases"]] == ["p1", "ph-x"]
+    assert got["prevPlan"]["days"] == [10, 20]
+
+    r = client.patch("/api/launch-path", json={"restorePrev": True}, headers=ADMIN)
+    assert r.status_code == 200, r.text
+    got = r.json()
+    assert [p["id"] for p in got["plan"]["phases"]] == ["p1", "ph-x"]
+    assert got["settings"]["days"] == [10, 20]
+    assert got["settings"]["start"] == SETTINGS["start"]  # the other settings stay
+    assert got["prevPlan"] == {"plan": None, "days": SETTINGS["days"]}  # so the undo can itself be undone
+
+
+def test_replacing_a_plan_keeps_the_one_before_it():
+    client.patch("/api/launch-path", json={"plan": PLAN, "settings": {**SETTINGS, "days": [10, 20]}}, headers=ADMIN)
+    other = {"phases": [{"id": "solo", "name": "Solo", "items": []}]}
+    client.patch("/api/launch-path", json={"plan": other, "settings": {**SETTINGS, "days": [5]}}, headers=ADMIN)
+    got = client.get("/api/launch-path", headers=ADMIN).json()
+    assert got["prevPlan"]["plan"]["phases"][0]["id"] == "p1"
+    # Saving the same plan again (a day-count edit) doesn't overwrite what is kept.
+    client.patch("/api/launch-path", json={"plan": other, "settings": {**SETTINGS, "days": [6]}}, headers=ADMIN)
+    assert client.get("/api/launch-path", headers=ADMIN).json()["prevPlan"]["plan"]["phases"][0]["id"] == "p1"
+
+
+def test_restore_prev_is_refused_without_one_or_with_other_plan_changes():
+    assert client.patch("/api/launch-path", json={"restorePrev": True}, headers=ADMIN).status_code == 409
+    client.patch("/api/launch-path", json={"plan": PLAN, "settings": {**SETTINGS, "days": [10, 20]}}, headers=ADMIN)
+    client.patch("/api/launch-path", json={"plan": None}, headers=ADMIN)
+    assert client.patch("/api/launch-path", json={"restorePrev": True, "plan": None}, headers=ADMIN).status_code == 422
+    assert client.patch("/api/launch-path", json={"restorePrev": True}, headers=SCOPED).status_code == 401
