@@ -16,7 +16,7 @@ export default async function PublicStudyPage() {
   const topics = await getPublicStudyTopics();
   return (
     <main className="mx-auto w-full max-w-3xl px-6 py-10 sm:py-16">
-      <Link href="/" className="text-sm text-neutral-500 transition-colors hover:text-neutral-800 dark:hover:text-neutral-300">
+      <Link href="/log" className="text-sm text-neutral-500 transition-colors hover:text-neutral-800 dark:hover:text-neutral-300">
         &larr; Home
       </Link>
       <p className="mt-6 font-mono text-xs uppercase tracking-widest text-teal-700 dark:text-teal-400">Interview bootcamp · study topics</p>

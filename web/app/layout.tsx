@@ -37,7 +37,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <footer className="px-6 py-6 text-center text-[11px] text-neutral-300 dark:text-neutral-700">
           Developed by{" "}
           <a
-            href="https://github.com/patelinadev"
+            href="https://github.com/ninthmoon19"
             target="_blank"
             rel="noopener noreferrer"
             className="hover:underline"

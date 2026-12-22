@@ -27,7 +27,7 @@ export default async function DeniedPage({
       <h1 className="mt-2 text-2xl font-bold">Not this time</h1>
       <p className="mt-3 text-sm text-neutral-500">{message}</p>
       <div className="mt-6 flex gap-3 text-sm">
-        <Link href="/" className="underline hover:text-neutral-800 dark:hover:text-neutral-300">
+        <Link href="/log" className="underline hover:text-neutral-800 dark:hover:text-neutral-300">
           Back to the public site
         </Link>
         {reason !== "not_allowed" && (
