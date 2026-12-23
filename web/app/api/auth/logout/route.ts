@@ -4,5 +4,5 @@ import { deleteSession } from "@/lib/session";
 
 export async function POST() {
   await deleteSession();
-  return NextResponse.redirect(`${await baseUrl()}/`, { status: 303 });
+  return NextResponse.redirect(`${await baseUrl()}/log`, { status: 303 });
 }

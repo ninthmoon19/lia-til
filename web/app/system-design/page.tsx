@@ -19,7 +19,7 @@ export default async function SystemDesignPage() {
     return (
       <main className="mx-auto w-full max-w-3xl px-6 py-12 sm:py-16">
         <Link
-          href="/"
+          href="/log"
           className="text-sm text-neutral-500 transition-colors hover:text-neutral-800 dark:hover:text-neutral-300"
         >
           &larr; Learning Progress
@@ -37,7 +37,7 @@ export default async function SystemDesignPage() {
   return (
     <main className="mx-auto w-full max-w-3xl px-6 py-12 sm:py-16">
       <Link
-        href="/"
+        href="/log"
         className="text-sm text-neutral-500 transition-colors hover:text-neutral-800 dark:hover:text-neutral-300"
       >
         &larr; Learning Progress

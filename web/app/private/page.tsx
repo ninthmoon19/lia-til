@@ -40,7 +40,7 @@ export default async function PrivateHubPage() {
     <main className="mx-auto w-full max-w-3xl px-6 py-10 sm:py-16">
       <div className="flex items-center justify-between gap-3">
         <Link
-          href="/"
+          href="/log"
           className="text-sm text-neutral-500 transition-colors hover:text-neutral-800 dark:hover:text-neutral-300"
         >
           &larr; Learning Progress

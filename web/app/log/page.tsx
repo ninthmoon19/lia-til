@@ -1,6 +1,6 @@
 import Link from "next/link";
 
-export default function Home() {
+export default function LogHome() {
   return (
     <main className="flex flex-1 flex-col items-center justify-center gap-8 px-6 py-16 text-center">
       <div className="flex flex-col items-center gap-3">
