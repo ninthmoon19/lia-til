@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { requireAdmin } from "@/lib/auth";
+import Progress from "./Progress";
 
 export const metadata = {
   title: "Private · Lia's Learning Progress",
@@ -7,6 +8,8 @@ export const metadata = {
 };
 
 export const dynamic = "force-dynamic";
+// The progress rows stream in and may wait out a cold backend start (Render free tier ~40s).
+export const maxDuration = 60;
 
 const AREAS = [
   {
@@ -67,6 +70,8 @@ export default async function PrivateHubPage() {
       <p className="mt-2 text-sm text-neutral-500">
         Only you can see these. Open the 🔒 in the top-right corner from anywhere to come back here.
       </p>
+
+      <Progress />
 
       <div className="mt-8 grid gap-4 sm:grid-cols-2">
         {AREAS.map((a) => (

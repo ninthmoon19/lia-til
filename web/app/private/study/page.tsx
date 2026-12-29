@@ -1,6 +1,8 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import { requireAdmin } from "@/lib/auth";
-import { getStudyTopics } from "@/lib/private";
+import { getLaunchPath, getStudyTopics, type LaunchPathState, type StudyTopicMeta } from "@/lib/private";
+import { readSlugs } from "@/lib/readProgress";
 import DataError from "@/app/components/DataError";
 import StudyTimeline from "@/app/components/StudyTimeline";
 
@@ -13,8 +15,24 @@ export const dynamic = "force-dynamic";
 // Allow the request to wait out a cold backend start (Render free tier ~40s).
 export const maxDuration = 60;
 
+function Timeline({ topics, read }: { topics: StudyTopicMeta[]; read?: ReadonlySet<string> }) {
+  return <StudyTimeline topics={topics} base="/private/study" showVisibility read={read} nextNote="The next topic appears here when it is written." />;
+}
+
+async function TimelineWithRead({ topics, plan }: { topics: StudyTopicMeta[]; plan: Promise<LaunchPathState | null> }) {
+  const state = await plan;
+  if (state) return <Timeline topics={topics} read={readSlugs(topics, state.done)} />;
+  return (
+    <>
+      <p className="mt-6 text-sm text-neutral-500">Couldn&rsquo;t load which topics you&rsquo;ve read. Refresh to try again.</p>
+      <Timeline topics={topics} />
+    </>
+  );
+}
+
 export default async function StudyPage() {
   await requireAdmin();
+  const plan = getLaunchPath(); // Not awaited: the list shows without read state until it arrives.
   const topics = await getStudyTopics();
 
   return (
@@ -47,7 +65,9 @@ export default async function StudyPage() {
           No topics yet. They appear here as each one is written.
         </div>
       ) : (
-        <StudyTimeline topics={topics} base="/private/study" showVisibility nextNote="The next topic appears here when it is written." />
+        <Suspense fallback={<Timeline topics={topics} />}>
+          <TimelineWithRead topics={topics} plan={plan} />
+        </Suspense>
       )}
     </main>
   );

@@ -10,13 +10,15 @@ import StudyBody from "./StudyBody";
 type Neighbour = { slug: string; title: string } | null;
 const navBox = "rounded-lg border border-neutral-200 px-4 py-2.5 hover:border-neutral-400 dark:border-neutral-800 dark:hover:border-neutral-600";
 
-export default function StudyReader({ topic, base, prev, next, top, end }: {
+export default function StudyReader({ topic, base, prev, next, top, afterBody, end }: {
   topic: { week: number; n: number; title: string; goal: string; mins: number; body: string };
   base: string;
   prev: Neighbour;
   next: Neighbour;
   /** Shown under the title (the private page's public switch). */
   top?: ReactNode;
+  /** Shown between the text and the previous / next links (the private page's read switch). */
+  afterBody?: ReactNode;
   /** Shown in place of "Next" on the last topic. */
   end?: ReactNode;
 }) {
@@ -32,6 +34,7 @@ export default function StudyReader({ topic, base, prev, next, top, end }: {
       {top}
 
       <StudyBody blocks={dropLeadingTitle(parseStudyMarkdown(topic.body))} />
+      {afterBody}
 
       <nav className="mt-14 flex items-stretch justify-between gap-3 border-t border-neutral-200 pt-6 text-sm dark:border-neutral-800">
         {prev ? (

@@ -1,12 +1,14 @@
 "use server";
 
-// The public switch on a study topic. Server Actions are reachable by a direct
-// POST, so this re-checks the admin session itself. The backend secret never
+// The public switch and the read switch on a study topic. Server Actions are
+// reachable by a direct POST, so each re-checks the admin session itself. The backend secret never
 // leaves the server.
 
 import { currentAdmin } from "@/lib/auth";
 import { fetchJsonWithRetry } from "@/lib/net";
+import { readTickId } from "@/lib/readProgress";
 import { TOPIC_SLUG } from "@/lib/study";
+import { setTick } from "../launch-path/actions";
 
 type Result = { ok: true; public: boolean } | { ok: false; error: string };
 
@@ -26,4 +28,11 @@ export async function setTopicPublic(slug: string, on: boolean): Promise<Result>
   );
   if (res === null || res.public !== on) return { ok: false, error: "The backend didn't respond." };
   return { ok: true, public: res.public };
+}
+
+/** Mark one topic as read, or take the mark back. Stored as a Launch Path tick. */
+export async function setTopicRead(slug: string, read: boolean): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!(await currentAdmin())) return { ok: false, error: "Signed out. Reload and sign in again." };
+  if (typeof slug !== "string" || !TOPIC_SLUG.test(slug) || slug.length > 80) return { ok: false, error: "Unknown topic." };
+  return setTick(readTickId(slug), read);
 }
