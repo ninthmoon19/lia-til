@@ -72,5 +72,5 @@ export async function GET(request: Request) {
   }
 
   await createSession({ id: user.id, login: user.login, name: user.name, avatar: user.avatar_url });
-  return NextResponse.redirect(`${base}/private`);
+  return NextResponse.redirect(`${base}/private${state.startsWith("bridge.") ? "/bridge" : ""}`);
 }

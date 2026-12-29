@@ -1,12 +1,13 @@
 import { neon } from "@neondatabase/serverless";
-import { currentAdmin, requireAdmin } from "@/lib/auth";
+import { redirect } from "next/navigation";
+import { currentAdmin } from "@/lib/auth";
 import { reader } from "./reader";
 
 export const dynamic = "force-dynamic";
 const database = () => neon(process.env.BRIDGE_DATABASE_URL!);
 
 export async function GET() {
-  await requireAdmin();
+  if (!(await currentAdmin())) redirect("/api/auth/login?to=bridge");
   const [course] = await database()`SELECT html,progress,revision FROM bridge_course WHERE id=1`;
   return new Response(reader(course.html, course.progress, course.revision), {
     headers: {
