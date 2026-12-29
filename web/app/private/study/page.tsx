@@ -15,19 +15,19 @@ export const dynamic = "force-dynamic";
 // Allow the request to wait out a cold backend start (Render free tier ~40s).
 export const maxDuration = 60;
 
-function Timeline({ topics, read }: { topics: StudyTopicMeta[]; read?: ReadonlySet<string> }) {
-  return <StudyTimeline topics={topics} base="/private/study" showVisibility read={read} nextNote="The next topic appears here when it is written." />;
+function Timeline({ topics, read, note }: { topics: StudyTopicMeta[]; read?: ReadonlySet<string>; note: string }) {
+  return (
+    <>
+      <p className="mt-6 text-sm text-neutral-500">{note}</p>
+      <StudyTimeline topics={topics} base="/private/study" showVisibility read={read} nextNote="The next topic appears here when it is written." />
+    </>
+  );
 }
 
 async function TimelineWithRead({ topics, plan }: { topics: StudyTopicMeta[]; plan: Promise<LaunchPathState | null> }) {
   const state = await plan;
-  if (state) return <Timeline topics={topics} read={readSlugs(topics, state.done)} />;
-  return (
-    <>
-      <p className="mt-6 text-sm text-neutral-500">Couldn&rsquo;t load which topics you&rsquo;ve read. Refresh to try again.</p>
-      <Timeline topics={topics} />
-    </>
-  );
+  if (!state) return <Timeline topics={topics} note="Couldn’t load which topics you’ve read. Refresh to try again." />;
+  return <Timeline topics={topics} read={readSlugs(topics, state.done)} note="A filled number is a topic you’ve read." />;
 }
 
 export default async function StudyPage() {
@@ -65,7 +65,7 @@ export default async function StudyPage() {
           No topics yet. They appear here as each one is written.
         </div>
       ) : (
-        <Suspense fallback={<Timeline topics={topics} />}>
+        <Suspense fallback={<Timeline topics={topics} note="Checking what you’ve read…" />}>
           <TimelineWithRead topics={topics} plan={plan} />
         </Suspense>
       )}

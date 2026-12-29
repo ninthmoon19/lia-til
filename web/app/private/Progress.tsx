@@ -8,8 +8,8 @@ import { BRIDGE_DAYS, readSlugs } from "@/lib/readProgress";
 // row loads by itself, so a slow or failed one never holds up the page.
 
 const DAYS = Array.from({ length: BRIDGE_DAYS }, (_, i) => i);
-const stops = "mt-3 flex flex-wrap gap-2";
-const stop = "flex h-10 w-10 items-center justify-center rounded-full border-2 font-mono text-sm font-bold";
+const stops = "relative mt-3 flex flex-wrap gap-2";
+const stop = "flex h-11 w-11 items-center justify-center rounded-full border-2 font-mono text-sm font-bold";
 const dots = "mt-3 grid grid-cols-16 gap-1.5 sm:grid-cols-32";
 const waiting = "rounded-full bg-neutral-200 motion-safe:animate-pulse dark:bg-neutral-800";
 
@@ -21,10 +21,11 @@ function Row({ title, href, prefetch, status, children }: {
   children?: ReactNode;
 }) {
   return (
-    <div className="p-5">
+    <div className="relative p-5">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
         <h3 className="font-semibold">
-          <Link href={href} prefetch={prefetch} className="hover:underline">{title}</Link>
+          {/* Stretched over the whole row; the topic stops sit above it. */}
+          <Link href={href} prefetch={prefetch} className="after:absolute after:inset-0 hover:underline">{title}</Link>
         </h3>
         <p className="text-sm text-neutral-500">{status}</p>
       </div>
@@ -78,8 +79,7 @@ function BridgeDots({ read }: { read: ReadonlySet<number> | null }) {
           return (
             <li
               key={d}
-              title={label}
-              className={`aspect-square rounded-full border-2 ${read.has(d) ? "border-teal-700 bg-teal-700 dark:border-teal-400 dark:bg-teal-400" : "border-neutral-300 dark:border-neutral-700"}`}
+              className={`aspect-square rounded-full border-2 ${read.has(d) ? "border-teal-700 bg-teal-700 dark:border-teal-400 dark:bg-teal-400" : "border-neutral-400 dark:border-neutral-600"}`}
             >
               <span className="sr-only">{label}</span>
             </li>
@@ -93,7 +93,7 @@ function BridgeDots({ read }: { read: ReadonlySet<number> | null }) {
 const StudyWaiting = () => (
   <StudyRow status="Loading…">
     <div aria-hidden className={stops}>
-      {DAYS.slice(0, 6).map((i) => <span key={i} className={`h-10 w-10 ${waiting}`} />)}
+      {DAYS.slice(0, 6).map((i) => <span key={i} className={`h-11 w-11 ${waiting}`} />)}
     </div>
   </StudyRow>
 );

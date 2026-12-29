@@ -32,8 +32,13 @@ test("Bridge progress gives the set of read days", () => {
   assert.deepEqual(parseBridgeRead({ read: [] }), new Set());
 });
 
+test("Bridge progress that was never saved is nothing read", () => {
+  assert.deepEqual(parseBridgeRead(null), new Set());
+  assert.deepEqual(parseBridgeRead({}), new Set());
+});
+
 test("Bridge progress in an unknown shape is null, not nothing read", () => {
-  for (const bad of [null, undefined, "x", 1, [], {}, { read: "0" }, { read: [32] }, { read: [-1] }, { read: [1.5] }, { read: ["1"] }]) {
+  for (const bad of [undefined, "x", 1, [], { last: 3 }, { read: null }, { read: "0" }, { read: [32] }, { read: [-1] }, { read: [1.5] }, { read: ["1"] }]) {
     assert.equal(parseBridgeRead(bad), null);
   }
 });

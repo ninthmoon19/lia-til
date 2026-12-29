@@ -173,7 +173,7 @@ export async function getBridgeRead(): Promise<Set<number> | null> {
     // The driver has no timeout of its own, and a hung query would hold the page open.
     const sql = neon(process.env.BRIDGE_DATABASE_URL!, { fetchOptions: { signal: AbortSignal.timeout(20_000) } });
     const [course] = await sql`SELECT progress FROM bridge_course WHERE id=1`;
-    return parseBridgeRead(course?.progress);
+    return course ? parseBridgeRead(course.progress) : null;
   } catch {
     return null;
   }

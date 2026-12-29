@@ -22,11 +22,13 @@ export function readSlugs(topics: { slug: string }[], done: string[]): Set<strin
 
 export const BRIDGE_DAYS = 32;
 
-/** The 0-based Bridge days in a stored progress object's `read` list. `null` when
- * the value isn't in the shape the Bridge page saves, so that a format change shows
- * up as "couldn't load" and not as "nothing read". */
+/** The 0-based Bridge days in a stored progress object's `read` list. SQL NULL and
+ * {} are progress that was never saved: nothing read yet. Any other shape the Bridge
+ * page doesn't save is `null`, so it shows up as "couldn't load", not "nothing read". */
 export function parseBridgeRead(progress: unknown): Set<number> | null {
-  if (!progress || typeof progress !== "object") return null;
+  if (progress === null) return new Set();
+  if (typeof progress !== "object" || Array.isArray(progress)) return null;
+  if (Object.keys(progress).length === 0) return new Set();
   const { read } = progress as { read?: unknown };
   if (!Array.isArray(read)) return null;
   if (!read.every((d) => Number.isInteger(d) && d >= 0 && d < BRIDGE_DAYS)) return null;

@@ -25,7 +25,7 @@ const hollow = "bg-white dark:bg-neutral-950";
 export const stopColor = (read: boolean) =>
   read
     ? "border-teal-700 bg-teal-700 text-white dark:border-teal-400 dark:bg-teal-400 dark:text-neutral-950"
-    : `${hollow} border-neutral-300 text-neutral-500 dark:border-neutral-700 dark:text-neutral-400`;
+    : `${hollow} border-neutral-400 text-neutral-500 dark:border-neutral-600 dark:text-neutral-400`;
 
 export default function StudyTimeline({ topics, base, showVisibility = false, read, nextNote }: {
   topics: TimelineTopic[];
