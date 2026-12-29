@@ -22,6 +22,10 @@ export default async function StudyPage() {
       <Link href="/private" className="text-sm text-neutral-500 transition-colors hover:text-neutral-800 dark:hover:text-neutral-300">
         &larr; Private area
       </Link>
+      <nav aria-label="Study" className="mt-6 flex gap-5 border-b border-neutral-400/30">
+        <span aria-current="page" className="border-b-2 pb-2">Study</span>
+        <a href="/private/bridge" className="pb-2 hover:underline">Bridge · 32 天</a>
+      </nav>
       <p className="mt-6 font-mono text-xs uppercase tracking-widest text-neutral-400">Bootcamp</p>
       <h1 className="mt-2 text-3xl font-bold sm:text-4xl">Study</h1>
       <p className="mt-2 text-sm text-neutral-500">

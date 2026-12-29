@@ -10,6 +10,11 @@ export const dynamic = "force-dynamic";
 
 const AREAS = [
   {
+    href: "/private/bridge",
+    title: "Bridge",
+    blurb: "32 天学做 AI 助手 · 课程、练习与跨设备进度",
+  },
+  {
     href: "/private/applications",
     title: "Applications",
     blurb: "The full ledger — every company, role, status, and note.",
@@ -66,6 +71,7 @@ export default async function PrivateHubPage() {
       <div className="mt-8 grid gap-4 sm:grid-cols-2">
         {AREAS.map((a) => (
           <Link
+            prefetch={a.href === "/private/bridge" ? false : undefined}
             key={a.href}
             href={a.href}
             className="group rounded-xl border border-neutral-200 p-5 transition-colors hover:border-neutral-400 dark:border-neutral-800 dark:hover:border-neutral-600"
