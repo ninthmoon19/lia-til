@@ -115,6 +115,8 @@ export const RULES: [string, string][] = [
   ["Learn with people", "Peer mocks, body doubling, a study buddy. Jupiter in the 7th, 右弼化科 in friends, 天乙贵人 on the hour pillar: help reliably comes through others."],
   ["Rest is part of the plan", "The whole sprint sits in the 2026 fire year (unfavorable). Long days need a real stop: no all-nighters, and one half-day off every week. A minimum viable day still counts."],
   ["Read details twice", "Mercury in detriment plus 文曲化忌 this decade: typos, wrong dates, missed clauses. Resume, applications and offer letters get a slow second read out loud."],
+  ["Ask before telling", "Socratic learning: every topic asks you a question before it explains anything, one you can answer from what you already know. Try first. A hint comes only after an attempt, and the full answer comes last. Study material builds each new idea from one you already hold, then asks you to tell it back."],
+  ["Only what you need now", "Progressive disclosure: you see this week's goals and the next step, nothing further. A later topic gets one line of preview at most, and a new term appears only when a step needs it. This protects your attention for the step in front of you."],
 ];
 
 /** Where a full study day's hours go: a budget, not a timetable. `w` is each
