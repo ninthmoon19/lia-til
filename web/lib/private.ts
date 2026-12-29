@@ -1,5 +1,7 @@
 import "server-only";
+import { neon } from "@neondatabase/serverless";
 import { fetchJsonWithRetry } from "./net";
+import { parseBridgeRead } from "./readProgress";
 
 export type FullApplication = {
   appNum: number;
@@ -162,4 +164,17 @@ export async function getStudyTopic(slug: string): Promise<StudyTopic | null> {
   return fetchJsonWithRetry<StudyTopic>(`${base}/api/study-topics/${slug}`, {
     headers: { "x-admin-secret": secret },
   });
+}
+
+/** The Bridge days marked read (0-based), from the table /private/bridge saves to.
+ * Read-only. Returns `null` when they can't be loaded. */
+export async function getBridgeRead(): Promise<Set<number> | null> {
+  try {
+    // The driver has no timeout of its own, and a hung query would hold the page open.
+    const sql = neon(process.env.BRIDGE_DATABASE_URL!, { fetchOptions: { signal: AbortSignal.timeout(20_000) } });
+    const [course] = await sql`SELECT progress FROM bridge_course WHERE id=1`;
+    return course ? parseBridgeRead(course.progress) : null;
+  } catch {
+    return null;
+  }
 }

@@ -1,6 +1,8 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import { requireAdmin } from "@/lib/auth";
-import { getStudyTopics } from "@/lib/private";
+import { getLaunchPath, getStudyTopics, type LaunchPathState, type StudyTopicMeta } from "@/lib/private";
+import { readSlugs } from "@/lib/readProgress";
 import DataError from "@/app/components/DataError";
 import StudyTimeline from "@/app/components/StudyTimeline";
 
@@ -13,8 +15,24 @@ export const dynamic = "force-dynamic";
 // Allow the request to wait out a cold backend start (Render free tier ~40s).
 export const maxDuration = 60;
 
+function Timeline({ topics, read, note }: { topics: StudyTopicMeta[]; read?: ReadonlySet<string>; note: string }) {
+  return (
+    <>
+      <p className="mt-6 text-sm text-neutral-500">{note}</p>
+      <StudyTimeline topics={topics} base="/private/study" showVisibility read={read} nextNote="The next topic appears here when it is written." />
+    </>
+  );
+}
+
+async function TimelineWithRead({ topics, plan }: { topics: StudyTopicMeta[]; plan: Promise<LaunchPathState | null> }) {
+  const state = await plan;
+  if (!state) return <Timeline topics={topics} note="Couldn’t load which topics you’ve read. Refresh to try again." />;
+  return <Timeline topics={topics} read={readSlugs(topics, state.done)} note="A filled number is a topic you’ve read." />;
+}
+
 export default async function StudyPage() {
   await requireAdmin();
+  const plan = getLaunchPath(); // Not awaited: the list shows without read state until it arrives.
   const topics = await getStudyTopics();
 
   return (
@@ -47,7 +65,9 @@ export default async function StudyPage() {
           No topics yet. They appear here as each one is written.
         </div>
       ) : (
-        <StudyTimeline topics={topics} base="/private/study" showVisibility nextNote="The next topic appears here when it is written." />
+        <Suspense fallback={<Timeline topics={topics} note="Checking what you’ve read…" />}>
+          <TimelineWithRead topics={topics} plan={plan} />
+        </Suspense>
       )}
     </main>
   );
