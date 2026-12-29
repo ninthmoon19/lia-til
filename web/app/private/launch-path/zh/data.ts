@@ -143,6 +143,12 @@ export const ZH_DATA: Record<string, string> = {
   "Six hours is a ceiling": "六小时是上限",
   "The whole sprint sits in the 2026 fire year (unfavorable). No all-nighters and no 10-hour days. A minimum viable day still counts.":
     "整个冲刺都在 2026 火年（忌）里。不熬夜，不搞 10 小时的日子。最低可行日也算数。",
+  "Ask before telling": "先问，后讲",
+  "Socratic learning: every topic asks you a question before it explains anything, one you can answer from what you already know. Try first. A hint comes only after an attempt, and the full answer comes last. Study material builds each new idea from one you already hold, then asks you to tell it back.":
+    "苏格拉底式学习：每个主题在讲解之前，先问你一个用已有知识就能回答的问题。先自己试。试过之后才给提示，完整答案放在最后。学习材料从你已经掌握的概念推出新概念，再请你复述一遍。",
+  "Only what you need now": "只看当下需要的",
+  "Progressive disclosure: you see this week's goals and the next step, nothing further. A later topic gets one line of preview at most, and a new term appears only when a step needs it. This protects your attention for the step in front of you.":
+    "渐进式信息披露：你只看到本周目标和下一步，不看更远的内容。后面的主题最多预告一行，新术语只在某一步用到时才出现。这样能把注意力留给眼前这一步。",
   "Read details twice": "细节读两遍",
   "Mercury in detriment plus 文曲化忌 this decade: typos, wrong dates, missed clauses. Resume, applications and offer letters get a slow second read out loud.":
     "水星落陷，加上这个大限文曲化忌：错字、日期写错、漏看条款。简历、申请和 offer letter 都要慢慢出声再读一遍。",
